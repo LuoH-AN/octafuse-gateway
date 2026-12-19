@@ -34,8 +34,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Apply pending D1 migrations
-        run: npm run db:migrate:remote
       - name: Deploy Proxy
         run: npm run deploy:proxy
       - name: Deploy Admin
