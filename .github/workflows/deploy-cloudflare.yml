@@ -1,0 +1,42 @@
+name: Deploy Cloudflare
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PROXY_WORKER_NAME: octafuse-prod-proxy
+      ADMIN_WORKER_NAME: octafuse-prod-admin
+      D1_DATABASE_NAME: octafuse-prod
+      D1_DATABASE_ID: 23a2b762-7eb7-447f-8f49-16a3ff33ce8b
+      PROXY_CUSTOM_DOMAIN: api.luoh.org
+      ADMIN_CUSTOM_DOMAIN: dash.luoh.org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Apply pending D1 migrations
+        run: npm run db:migrate:remote
+      - name: Deploy Proxy
+        run: npm run deploy:proxy
+      - name: Deploy Admin
+        run: npm run deploy:admin
