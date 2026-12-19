@@ -36,5 +36,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Deploy Proxy
         run: npm run deploy:proxy
-      - name: Deploy Admin
-        run: npm run deploy:admin
+      - name: Build Admin
+        run: npm run build:cf -w @octafuse/admin
+      - name: Upload Admin bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-open-next
+          path: packages/admin/.open-next
+          retention-days: 7
