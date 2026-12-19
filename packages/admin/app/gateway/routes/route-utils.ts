@@ -11,13 +11,6 @@ import { parseRoutePoolTierStrategies } from '@octafuse/core/db/route-pool-tier-
 import { parseRoutePoolStickyConfig } from '@octafuse/core/db/route-pool-sticky-types';
 import { composeRouteCustomParamsEnvelope, splitRouteCustomParams } from '@octafuse/core/route-custom-params';
 import {
-	ANTHROPIC_ENDPOINT_CAPABILITIES,
-	DASHSCOPE_ENDPOINT_CAPABILITIES,
-	GEMINI_ENDPOINT_CAPABILITIES,
-	MINIMAX_ENDPOINT_CAPABILITIES,
-	VOLCENGINE_ENDPOINT_CAPABILITIES,
-	ELEVENLABS_ENDPOINT_CAPABILITIES,
-	OPENAI_ENDPOINT_CAPABILITIES,
 	listConfiguredCapabilities,
 	parseProviderEndpoints,
 	type ProviderEndpointCapability,
@@ -74,7 +67,8 @@ import {
 } from '@/lib/provider-kind';
 import { compareRouteGroupsForDisplay, normalizeRouteGroup } from '@/lib/route-group-ui';
 import { UPSTREAM_PROTOCOLS, isUpstreamProtocol, type UpstreamProtocol } from '@/lib/upstream-protocol';
-import type { GatewayModel, GatewayModelRoute, GatewayProvider } from '@/lib/types';
+import type { GatewayModelRoute } from '@/lib/types';
+import type { RouteModelOption, RouteProviderOption } from './types';
 import {
 	DEFAULT_ROUTE_KIND_FILTER,
 	FACTOR_CHIP_BASE,
@@ -84,6 +78,7 @@ import {
 	type RouteKindFilter,
 	type RouteListRow,
 	type RouteProtocolGroupSection,
+	type RoutePolicyDialogState,
 	type RouteScheduleFormSide,
 	type RouteScheduleFormWindow,
 	type RouteStrategySource,
@@ -722,7 +717,7 @@ export function formatScheduleFactorText(n: number): string {
 }
 
 export function catalogScheduleWindowsFromModel(
-	model: GatewayModel | undefined | null
+	model: RouteModelOption | undefined | null
 ): DailyScheduleWindow[] {
 	return parsePricingProfile(model?.pricing_profile ?? undefined)?.schedule ?? [];
 }
@@ -828,7 +823,7 @@ export function composeCustomParamsJson(
 /** Configuration availability only; this is not a live upstream health check. */
 export function isRouteConfigurationAvailable(
 	route: Pick<RouteListRow, 'status'>,
-	provider: Pick<GatewayProvider, 'status'> | undefined,
+	provider: Pick<RouteProviderOption, 'status'> | undefined,
 ): boolean {
 	return route.status === 'active' && provider?.status !== 'disabled';
 }
@@ -855,7 +850,7 @@ export function routeHasCustomParamsForceOverride(raw: string | null | undefined
 	return parsed.custom_params_force_override_headers || parsed.custom_params_force_override_body;
 }
 
-export function buildFormDataFromRoute(route: GatewayModelRoute, models: GatewayModel[]): RouteFormData {
+export function buildFormDataFromRoute(route: GatewayModelRoute, models: RouteModelOption[]): RouteFormData {
 	const factors = parseRouteBaseFactors(route.price_override ?? null);
 	const schedule = parseRoutePricingSchedule(route.price_override);
 	const existingWindows = resolveRouteScheduleDisplay(route.price_override).map((w) => ({
@@ -964,20 +959,10 @@ export function buildRouteSavePayload(
 	return payload;
 }
 
-export const CAPABILITIES_BY_PROTOCOL: Record<string, readonly ProviderEndpointCapability[]> = {
-	openai: OPENAI_ENDPOINT_CAPABILITIES,
-	anthropic: ANTHROPIC_ENDPOINT_CAPABILITIES,
-	gemini: GEMINI_ENDPOINT_CAPABILITIES,
-	dashscope: DASHSCOPE_ENDPOINT_CAPABILITIES,
-	minimax: MINIMAX_ENDPOINT_CAPABILITIES,
-	volcengine: VOLCENGINE_ENDPOINT_CAPABILITIES,
-	elevenlabs: ELEVENLABS_ENDPOINT_CAPABILITIES,
-};
-
 /** 向量专属 public operation：非向量模型的候选需排除。 */
 const EMBEDDING_REQUEST_OPERATIONS: ReadonlySet<string> = new Set(['embeddings', GEMINI_EMBED_OPERATION]);
 
-export function modelKindForModel(model: GatewayModel | undefined): AdapterModelKind {
+export function modelKindForModel(model: RouteModelOption | undefined): AdapterModelKind {
 	return model ? resolveModelKind(model) : 'llm';
 }
 
@@ -999,7 +984,7 @@ function filterRealtimeOperations(operations: readonly string[], providerModelNa
 
 /** Public operations that make sense for the selected model modality. */
 export function requestOperationsForModel(
-	model: GatewayModel | undefined,
+	model: RouteModelOption | undefined,
 	protocol: UpstreamProtocol,
 	providerModelName = '',
 ): readonly string[] {
@@ -1083,16 +1068,20 @@ export function applyDashScopeImageRoutePreset(
  * the selected model modality. A protocol base enables its standard derived
  * capabilities; otherwise only explicitly configured capability URLs qualify.
  */
+function routeProviderCapabilities(provider: RouteProviderOption, protocol: UpstreamProtocol): readonly ProviderEndpointCapability[] {
+	if (provider.capabilities) return provider.capabilities[protocol] ?? [];
+	const endpoints = parseProviderEndpoints(provider);
+	return endpoints[protocol] ? listConfiguredCapabilities(endpoints, protocol) : [];
+}
+
 export function upstreamOperationsForProviderModel(
-	provider: GatewayProvider | undefined,
-	model: GatewayModel | undefined,
+	provider: RouteProviderOption | undefined,
+	model: RouteModelOption | undefined,
 	protocol: UpstreamProtocol,
 	providerModelName = '',
 ): readonly string[] {
 	if (!provider) return [];
-	const map = parseProviderEndpoints(provider);
-	if (!map[protocol]) return [];
-	const providerOperations = listConfiguredCapabilities(map, protocol);
+	const providerOperations = routeProviderCapabilities(provider, protocol);
 	const capabilities = new Set(providerOperations);
 
 	const kind = modelKindForModel(model);
@@ -1125,17 +1114,15 @@ export type AdapterOptionList = {
 };
 
 export function listAdapterOptionsForModel(
-	model: GatewayModel | undefined,
-	provider: GatewayProvider | undefined,
+	model: RouteModelOption | undefined,
+	provider: RouteProviderOption | undefined,
 	providerModelName = '',
 ): AdapterOptionList {
 	const kind = modelKindForModel(model);
 	const capabilitiesByProtocol = new Map<string, ReadonlySet<string>>();
 	if (provider) {
-		const endpoints = parseProviderEndpoints(provider);
 		for (const protocol of UPSTREAM_PROTOCOLS) {
-			if (!endpoints[protocol]) continue;
-			capabilitiesByProtocol.set(protocol, new Set(listConfiguredCapabilities(endpoints, protocol)));
+			capabilitiesByProtocol.set(protocol, new Set(routeProviderCapabilities(provider, protocol)));
 		}
 	}
 	const options = adaptersForModelKind(kind).map((descriptor) => {
@@ -1151,11 +1138,11 @@ export function listAdapterOptionsForModel(
 		};
 	});
 	const available = options.filter((option) => option.available);
-	const recognized = available.some((option) => option.modelMatch === 'match');
+	const hasCompatible = available.some((option) => option.modelMatch !== 'mismatch');
 	const hasModelRules = available.some((option) => option.modelMatch !== 'generic');
 	return {
 		options,
-		modelUnrecognized: providerModelName.trim().length > 0 && !recognized && hasModelRules,
+		modelUnrecognized: providerModelName.trim().length > 0 && !hasCompatible && hasModelRules,
 	};
 }
 
@@ -1193,8 +1180,8 @@ export function applyAdapterOptionToForm(formData: RouteFormData, optionKey: str
  */
 export function alignRouteFormAdapter(
 	formData: RouteFormData,
-	model: GatewayModel | undefined,
-	provider: GatewayProvider | undefined,
+	model: RouteModelOption | undefined,
+	provider: RouteProviderOption | undefined,
 ): RouteFormData {
 	if (!model || !provider) return formData;
 	const { options, modelUnrecognized } = listAdapterOptionsForModel(
@@ -1214,7 +1201,10 @@ export function alignRouteFormAdapter(
 		if (!providerModelNamed || modelUnrecognized) return true;
 		return option.modelMatch !== 'mismatch';
 	});
-	const preferred = candidates.find((option) => option.modelMatch === 'match') ?? candidates[0];
+	const preferred =
+		candidates.find((option) => option.modelMatch === 'match') ??
+		candidates.find((option) => option.modelMatch === 'generic') ??
+		candidates[0];
 	if (!preferred) return formData;
 	return applyAdapterDescriptorToForm(formData, preferred.descriptor);
 }
@@ -1263,6 +1253,9 @@ print(response.json())`;
 	if (descriptor.request.operation === 'images.generations') {
 		return `client.images.generate(\n    model=${model},\n    prompt="a red apple"${extraLine},\n)`;
 	}
+	if (descriptor.request.operation === 'images.edits') {
+		return `client.images.edit(\n    model=${model},\n    image=open("input.png", "rb"),\n    prompt="change the background to sunset"${extraLine},\n)`;
+	}
 	if (descriptor.request.operation === 'audio.speech') {
 		return `client.audio.speech.create(\n    model=${model},\n    input="Hello",\n    voice="YOUR_VOICE_ID"${descriptor.id === 'dashscope-tts-qwen' ? ',\n    response_format="wav"' : ''}${extraLine},\n)`;
 	}
@@ -1299,94 +1292,46 @@ export function compatibleAdaptersForRoute(
 	);
 }
 
-/** Prompt-cache-sensitive capabilities (affinity preferred). */
-export function isPromptCacheSensitiveCapability(capability: string): boolean {
-	return (
-		capability === 'chat' ||
-		capability === 'responses' ||
-		capability === 'messages' ||
-		capability === 'models.generate' ||
-		capability === 'generateContent' ||
-		capability === 'streamGenerateContent'
-	);
+export function buildTierStrategyDialog(
+	modelTitle: string,
+	section: RouteProtocolGroupSection<RouteListRow>,
+	priority: number,
+	routePolicyRaw: string | null | undefined,
+	globalStrategy: string | null
+): RoutePolicyDialogState {
+	const { protocol, protocolLabel, requestOperation, group, poolId, poolStrategy, poolTierStrategies } = section;
+	const inherited = resolveEffectiveRouteStrategy({
+		poolStrategy,
+		routePolicyRaw,
+		protocol,
+		requestOperation,
+		routeGroup: group,
+		globalStrategy,
+	});
+	// Legacy rows without a pool display the protocol rule read-only, as before.
+	const protocolStrategy = !poolId
+		? parseModelRoutePolicy(routePolicyRaw)?.rules.get(routePolicyRuleKey(protocol, null, group))?.strategy
+		: undefined;
+	return {
+		modelTitle,
+		protocolLabel,
+		requestOperation: requestOperation ?? group,
+		poolId,
+		poolTierStrategies,
+		priority,
+		inheritedStrategy: (poolId ? poolStrategy : protocolStrategy) || inherited.strategy,
+	};
 }
 
-export function readRoutePolicyFormFromRaw(
-	existingRaw: string | null | undefined,
-	protocol: string,
-	group: string,
-): {
-	protocolStrategy: string;
-	tierStrategy: string;
-	capabilityStrategies: Record<string, string>;
-} {
-	const parsed = parseModelRoutePolicy(existingRaw);
-	const protocolStrategy = parsed?.rules.get(routePolicyRuleKey(protocol, null, group))?.strategy ?? '';
-	const capabilityStrategies: Record<string, string> = {};
-	for (const cap of CAPABILITIES_BY_PROTOCOL[protocol] ?? []) {
-		capabilityStrategies[cap] = parsed?.rules.get(routePolicyRuleKey(protocol, cap, group))?.strategy ?? '';
-	}
-	return { protocolStrategy, tierStrategy: '', capabilityStrategies };
-}
-
-/**
- * Merge protocol×group (+ capability) strategy edits into models.route_policy JSON.
- * Empty strategy = remove that rule (inherit). Returns null when no rules/top strategy remain.
- */
-export function buildRoutePolicyPatch(
-	existingRaw: string | null | undefined,
-	protocol: string,
-	group: string,
-	form: {
-		protocolStrategy: string;
-		capabilityStrategies: Record<string, string>;
-	},
-): string | null {
-	let existing: Record<string, unknown> = {};
-	try {
-		existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
-	} catch {
-		existing = {};
-	}
-
-	const existingRules =
-		existing.rules && typeof existing.rules === 'object' && !Array.isArray(existing.rules)
-			? { ...(existing.rules as Record<string, unknown>) }
-			: {};
-
-	const keysToClear = [
-		routePolicyRuleKey(protocol, null, group),
-		...(CAPABILITIES_BY_PROTOCOL[protocol] ?? []).map((cap) => routePolicyRuleKey(protocol, cap, group)),
-	];
-	for (const k of keysToClear) {
-		delete existingRules[k];
-	}
-
-	const proto = form.protocolStrategy.trim().toLowerCase();
-	if (proto && isRouteStrategyName(proto)) {
-		existingRules[routePolicyRuleKey(protocol, null, group)] = {
-			strategy: proto,
-		};
-	}
-	for (const [cap, raw] of Object.entries(form.capabilityStrategies)) {
-		const s = raw.trim().toLowerCase();
-		if (s && isRouteStrategyName(s)) {
-			existingRules[routePolicyRuleKey(protocol, cap, group)] = { strategy: s };
-		}
-	}
-
-	const topStrategy =
-		typeof existing.strategy === 'string' && isRouteStrategyName(existing.strategy.trim().toLowerCase())
-			? existing.strategy.trim().toLowerCase()
-			: null;
-
-	if (!topStrategy && Object.keys(existingRules).length === 0) {
-		return null;
-	}
-	const next: Record<string, unknown> = {};
-	if (topStrategy) next.strategy = topStrategy;
-	if (Object.keys(existingRules).length > 0) next.rules = existingRules;
-	return JSON.stringify(next);
+export function buildTierStrategyPatch(
+	dialog: Pick<RoutePolicyDialogState, 'priority' | 'poolTierStrategies'>,
+	value: string
+) {
+	const tiers = parseRoutePoolTierStrategies(dialog.poolTierStrategies);
+	const next = value.trim().toLowerCase();
+	if (isRouteStrategyName(next)) tiers.set(dialog.priority, next);
+	else tiers.delete(dialog.priority);
+	return { tier_strategies: tiers.size ? Object.fromEntries(tiers) : null };
 }
 
 export type RouteModelGroup = {
@@ -1397,7 +1342,7 @@ export type RouteModelGroup = {
 	vendor: string;
 };
 
-export function modelMatchesKindFilter(meta: GatewayModel | undefined, filterKind: RouteKindFilter): boolean {
+export function modelMatchesKindFilter(meta: RouteModelOption | undefined, filterKind: RouteKindFilter): boolean {
 	if (filterKind === 'all') return true;
 	if (!meta) {
 		return filterKind === 'llm';
@@ -1406,7 +1351,7 @@ export function modelMatchesKindFilter(meta: GatewayModel | undefined, filterKin
 }
 
 /** Normalize API tags (string[] or JSON string) for route card display. */
-export function parseModelTagsList(meta: GatewayModel | undefined): string[] {
+export function parseModelTagsList(meta: RouteModelOption | undefined): string[] {
 	if (!meta) return [];
 	const raw = (meta as { tags?: unknown }).tags;
 	if (Array.isArray(raw)) {
@@ -1427,11 +1372,11 @@ export function parseModelTagsList(meta: GatewayModel | undefined): string[] {
 
 export function buildRoutesByModel(params: {
 	routes: RouteListRow[];
-	models: GatewayModel[];
-	modelMeta: Map<string, GatewayModel>;
+	models: RouteModelOption[];
+	modelMeta: Map<string, RouteModelOption>;
 	filterModels?: GroupedSelection;
 	filterProviders?: GroupedSelection;
-	providers?: Array<Pick<GatewayProvider, 'id' | 'name' | 'kind' | 'kind_labels'>>;
+	providers?: Array<Pick<RouteProviderOption, 'id' | 'name' | 'kind' | 'kind_labels'>>;
 	locale?: string;
 	customKindLabel?: string;
 	filterRouteGroup: string;
@@ -1584,7 +1529,7 @@ export function buildRouteSurfaceCatalog(cards: RouteModelGroup[]): RouteSurface
 
 export function sortRouteCards(
 	routesByModel: RouteModelGroup[],
-	modelMeta: Map<string, GatewayModel>,
+	modelMeta: Map<string, RouteModelOption>,
 ): RouteModelGroup[] {
 	return [...routesByModel].sort((a, b) => {
 		const ma = modelMeta.get(a.model_id);
@@ -1597,9 +1542,9 @@ export function sortRouteCards(
 }
 
 export function buildVendorFilterOptions(params: {
-	models: GatewayModel[];
+	models: RouteModelOption[];
 	routes: RouteListRow[];
-	modelMeta: Map<string, GatewayModel>;
+	modelMeta: Map<string, RouteModelOption>;
 }) {
 	const { models, routes, modelMeta } = params;
 	const routeCountByVendor = new Map<string, number>();
@@ -1655,7 +1600,7 @@ export function buildActiveFilterSummary(params: {
 	filterVendor: string;
 	filterProviderId: string;
 	filterProviderKindLabel?: string;
-	providers: GatewayProvider[];
+	providers: RouteProviderOption[];
 	locale: string;
 	customKindLabel: string;
 }): string[] {
@@ -1681,7 +1626,7 @@ export function buildActiveFilterSummary(params: {
 	return parts;
 }
 
-export function createInitialRouteForm(models: GatewayModel[], presetModelId?: string): RouteFormData {
+export function createInitialRouteForm(models: RouteModelOption[], presetModelId?: string): RouteFormData {
 	const presetModel = presetModelId ? models.find((model) => model.id === presetModelId) : undefined;
 	const presetKind = presetModel ? resolveModelKind(presetModel) : 'llm';
 	const defaultOperation =

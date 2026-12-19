@@ -1,5 +1,7 @@
 'use client';
 
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
+
 import { useMemo, useState } from 'react';
 import {
 	ArrowDownIcon,
@@ -8,7 +10,7 @@ import {
 	PlusIcon,
 } from '@heroicons/react/24/outline';
 import { useLocale, useTranslations } from 'next-intl';
-import type { GatewayModel, GatewayProvider } from '@/lib/types';
+import type { RouteModelOption, RoutePolicyDialogState, RouteProviderOption } from '../types';
 import {
 	buildRouteSurfaceCatalog,
 	requestSurfacePath,
@@ -20,8 +22,8 @@ import { FlowConnectorAdd, RequestSurfaceNode, RouteGroupInfo, ModelUpstreamPool
 
 type Props = {
 	cards: RouteModelGroup[];
-	modelMeta: Map<string, GatewayModel>;
-	providerMeta: Map<string, GatewayProvider>;
+	modelMeta: Map<string, RouteModelOption>;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: RouteFlowDensity;
 	copiedModelId: string | null;
@@ -31,17 +33,7 @@ type Props = {
 	onEdit: (route: RouteListRow) => void;
 	onEditModel: (modelId: string) => void;
 	onToggleStatus: (route: RouteListRow) => void;
-	onOpenStrategyDialog: (
-		modelId: string,
-		modelTitle: string,
-		protocol: string,
-		protocolLabel: string,
-		group: string,
-		poolId?: string | null,
-		poolStrategy?: string | null,
-		requestOperation?: string,
-		extras?: { priority?: number; poolTierStrategies?: string | null }
-	) => void;
+	onOpenStrategyDialog: (dialog: RoutePolicyDialogState) => void;
 	onOpenProviderStickyDialog: (
 		modelId: string,
 		modelTitle: string,
@@ -98,21 +90,24 @@ function CatalogModelNode({
 	onEditModel: (modelId: string) => void;
 }) {
 	const tCard = useTranslations('routes.card');
+	const canEdit = useAdminPagePermissions().includes('models.write');
 
 	return (
 		<div className="route-catalog-model-node w-full min-w-0 rounded-xl border border-gray-200 bg-white px-3 py-3">
 			<div className="flex min-w-0 items-center gap-1">
 				<button
 					type="button"
+					disabled={!canEdit}
 					onClick={() => onEditModel(card.model_id)}
-					className="min-w-0 flex-1 truncate text-left text-[13px] font-medium leading-5 text-gray-900 underline-offset-2 hover:text-gray-800 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+					className="min-w-0 flex-1 truncate text-left text-[13px] font-medium leading-5 text-gray-900 underline-offset-2 hover:text-gray-800 hover:underline ui-focus"
 				>
 					{card.title}
 				</button>
 				<button
 					type="button"
+					disabled={!canEdit}
 					onClick={() => onEditModel(card.model_id)}
-					className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+					className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 ui-focus"
 					title={tCard('editModel', { title: card.title })}
 				>
 					<PencilSquareIcon className="h-3.5 w-3.5" />
@@ -136,6 +131,7 @@ export function UnroutedModelsPanel({
 }) {
 	const t = useTranslations('routes.flow');
 	const tCard = useTranslations('routes.card');
+	const permissions = useAdminPagePermissions();
 	if (cards.length === 0) return null;
 
 	return (
@@ -158,21 +154,22 @@ export function UnroutedModelsPanel({
 					>
 						<button
 							type="button"
+							disabled={!permissions.includes('models.write')}
 							onClick={() => onEditModel(card.model_id)}
-							className="max-w-[11rem] truncate py-0.5 font-medium hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+							className="max-w-[11rem] truncate py-0.5 font-medium hover:text-gray-800 ui-focus"
 							title={tCard('editModel', { title: card.title })}
 						>
 							{card.title}
 						</button>
-						<button
+						{permissions.includes('routes.write') && <button
 							type="button"
 							onClick={() => onCreate(card.model_id)}
-							className="rounded-full p-0.5 text-amber-700 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+							className="rounded-full p-0.5 text-amber-700 hover:bg-amber-100 ui-focus"
 							title={t('addRoute')}
 							aria-label={`${t('addRoute')}: ${card.title}`}
 						>
 							<PlusIcon className="h-3.5 w-3.5" aria-hidden />
-						</button>
+						</button>}
 					</span>
 				))}
 			</div>
@@ -202,8 +199,8 @@ export function GroupToUpstreamBranch({
 	byModel?: boolean;
 	section: RouteProtocolGroupSection<RouteListRow>;
 	card: RouteModelGroup;
-	meta: GatewayModel | undefined;
-	providerMeta: Map<string, GatewayProvider>;
+	meta: RouteModelOption | undefined;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: RouteFlowDensity;
 	branchIndex: number;
@@ -307,8 +304,8 @@ function ModelToGroupsBranch({
 	modelCount: number;
 	protocol: string;
 	requestOperation: string;
-	modelMeta: Map<string, GatewayModel>;
-	providerMeta: Map<string, GatewayProvider>;
+	modelMeta: Map<string, RouteModelOption>;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: RouteFlowDensity;
 	copiedModelId: string | null;
@@ -390,8 +387,8 @@ function SurfaceCatalogSection({
 	onOpenProviderStickyDialog,
 }: {
 	surface: SurfaceCatalogGroup;
-	modelMeta: Map<string, GatewayModel>;
-	providerMeta: Map<string, GatewayProvider>;
+	modelMeta: Map<string, RouteModelOption>;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: RouteFlowDensity;
 	copiedModelId: string | null;
@@ -410,7 +407,7 @@ function SurfaceCatalogSection({
 	const routeCount = surface.models.reduce((sum, model) => sum + model.sections.reduce((n, section) => n + section.routes.length, 0), 0);
 	return (
 		<article className={`route-surface-section ${density === 'list' ? 'route-flow-list-layout ' : ''}overflow-hidden rounded-xl border border-slate-200 bg-white`}>
-			<button type="button" onClick={() => setCollapsed(value => !value)} aria-expanded={!collapsed} className="flex w-full flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-gray-500">
+			<button type="button" onClick={() => setCollapsed(value => !value)} aria-expanded={!collapsed} className="flex w-full flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ui-focus">
 				<ChevronDownIcon className={`h-4 w-4 text-slate-400 transition-transform ${collapsed ? '-rotate-90' : ''}`} aria-hidden />
 				<span className="text-xs font-medium text-slate-800">{surface.protocolLabel}</span>
 				<span className="min-w-0 break-all font-mono text-xs text-slate-500">{requestSurfacePath(surface.protocol, surface.requestOperation)}</span>

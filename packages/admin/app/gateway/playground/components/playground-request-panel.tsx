@@ -1,4 +1,5 @@
 'use client';
+import { Button, FileInput, Radio, Textarea } from '@/components/ui/controls';
 import { AdminContentMark } from '@/components/admin-content-mark';
 
 import { AdminInspector } from '@/components/admin-inspector';
@@ -14,7 +15,6 @@ import {
 } from '@/lib/image-generations';
 import {
 	codeBlockClass,
-	inputClass,
 	labelClass,
 	matchPlaygroundLlmSample,
 	playgroundLlmFamilyForRoute,
@@ -139,7 +139,6 @@ export function PlaygroundRequestPanel({
 		isAudio: selectedIsAudio,
 		isEmbedding: selectedIsEmbedding,
 	});
-	const showGemini = llmFamily === 'gemini';
 	const llmSample = llmFamily
 		? matchPlaygroundLlmSample(llmFamily, bodyText, playgroundModelHintFromRoute(selected))
 		: null;
@@ -297,16 +296,15 @@ export function PlaygroundRequestPanel({
 							{tCommon('stop')}
 						</button>
 					) : (
-						<button
-							type="button"
+						<Button
 							onClick={onSend}
 							disabled={!canSend}
 							title={sendBlockedHint ?? undefined}
-							className="inline-flex items-center justify-center gap-1.5 rounded-md admin-primary px-3.5 py-1.5 text-sm font-medium text-white hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-500 disabled:cursor-not-allowed disabled:opacity-50"
+							tone="primary" controlSize="compact"
 						>
 							<PaperAirplaneIcon className="h-4 w-4" />
 							{tCommon('send')}
-						</button>
+						</Button>
 					)}
 				</div>
 			</div>
@@ -381,10 +379,8 @@ export function PlaygroundRequestPanel({
 							<legend className="sr-only">{t('audioInputMode')}</legend>
 							<span className="font-medium text-gray-600">{t('audioInputMode')}</span>
 							<label className="inline-flex cursor-pointer items-center gap-2">
-								<input
-									type="radio"
+								<Radio
 									name="playgroundAudioInput"
-									className="text-gray-800 focus:ring-gray-500"
 									checked={audioInputMode === 'file'}
 									onChange={() => onAudioInputModeChange('file')}
 									disabled={sending}
@@ -392,10 +388,8 @@ export function PlaygroundRequestPanel({
 								{t('audioInputFile')}
 							</label>
 							<label className="inline-flex cursor-pointer items-center gap-2">
-								<input
-									type="radio"
+								<Radio
 									name="playgroundAudioInput"
-									className="text-gray-800 focus:ring-gray-500"
 									checked={audioInputMode === 'microphone'}
 									onChange={() => onAudioInputModeChange('microphone')}
 									disabled={sending}
@@ -407,11 +401,9 @@ export function PlaygroundRequestPanel({
 					{selectedNeedsAudioFile ? (
 						<div>
 							<label className={labelClass}>{t('audioFile')}</label>
-							<input
-								type="file"
+							<FileInput
 								accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg,.flac,.pcm"
 								disabled={sending}
-								className={`${inputClass} file:mr-3 file:rounded file:border-0 file:bg-gray-50 file:px-2 file:py-1 file:text-xs file:font-medium file:text-gray-800`}
 								onChange={(e) => onAudioFileChange(e.target.files?.[0] ?? null)}
 							/>
 							<p className="mt-1 text-xs text-gray-400">
@@ -445,7 +437,9 @@ export function PlaygroundRequestPanel({
 
 			{selectedIsImage && !selectedIsAudio && !imageSendBlocked ? (
 				<>
-					{selected?.adapter === 'minimax-image' ? (
+					{selected?.adapter === 'minimax-image' ||
+					selected?.adapter === 'minimax-image-generation' ||
+					selected?.adapter === 'minimax-image-edit' ? (
 						<p className="text-xs text-gray-500">{t('imageMiniMaxOpenAiHint')}</p>
 					) : selected?.upstream_protocol === 'minimax' ? (
 						<p className="text-xs text-gray-500">{t('imageMiniMaxPassthroughHint')}</p>
@@ -469,10 +463,8 @@ export function PlaygroundRequestPanel({
 								<legend className="sr-only">{t('imageOperation')}</legend>
 								<span className="font-medium text-gray-600">{t('imageOperation')}</span>
 								<label className="inline-flex cursor-pointer items-center gap-2">
-									<input
-										type="radio"
+									<Radio
 										name="playgroundImageOperation"
-										className="text-gray-800 focus:ring-gray-500"
 										checked={imageOperation === 'generations'}
 										onChange={() => onImageOperationChange('generations')}
 										disabled={sending}
@@ -480,10 +472,8 @@ export function PlaygroundRequestPanel({
 									generations
 								</label>
 								<label className="inline-flex cursor-pointer items-center gap-2">
-									<input
-										type="radio"
+									<Radio
 										name="playgroundImageOperation"
-										className="text-gray-800 focus:ring-gray-500"
 										checked={imageOperation === 'edits'}
 										onChange={() => onImageOperationChange('edits')}
 										disabled={sending}
@@ -498,15 +488,15 @@ export function PlaygroundRequestPanel({
 					)}
 					{imageOperation === 'edits' &&
 					!selectedImageUsesDashScope &&
-					selected?.upstream_protocol !== 'minimax' ? (
+					(selected?.upstream_protocol !== 'minimax' ||
+						selected?.adapter === 'minimax-image-edit' ||
+						selected?.upstream_operation === 'images.edits') ? (
 						<div>
 							<label className={labelClass}>{t('referenceImages')}</label>
-							<input
-								type="file"
+							<FileInput
 								accept="image/png,image/jpeg,image/webp,image/*"
 								multiple
 								disabled={sending}
-								className={`${inputClass} file:mr-3 file:rounded file:border-0 file:bg-gray-50 file:px-2 file:py-1 file:text-xs file:font-medium file:text-gray-800`}
 								onChange={(e) => {
 									const list = e.target.files ? Array.from(e.target.files) : [];
 									onEditFilesChange(list.slice(0, IMAGE_MAX_REFERENCE_COUNT));
@@ -541,33 +531,6 @@ export function PlaygroundRequestPanel({
 				</>
 			) : null}
 
-			{showGemini ? (
-				<fieldset className="flex flex-wrap items-center gap-4 rounded-md border border-gray-200 px-3 py-2 text-sm">
-					<legend className="sr-only">{t('geminiAction')}</legend>
-					<span className="font-medium text-gray-600">{t('geminiAction')}</span>
-					<label className="inline-flex cursor-pointer items-center gap-2">
-						<input
-							type="radio"
-							name="geminiAction"
-							className="text-gray-800 focus:ring-gray-500"
-							checked={geminiAction === 'generateContent'}
-							onChange={() => onGeminiActionChange('generateContent')}
-						/>
-						generateContent
-					</label>
-					<label className="inline-flex cursor-pointer items-center gap-2">
-						<input
-							type="radio"
-							name="geminiAction"
-							className="text-gray-800 focus:ring-gray-500"
-							checked={geminiAction === 'streamGenerateContent'}
-							onChange={() => onGeminiActionChange('streamGenerateContent')}
-						/>
-						streamGenerateContent
-					</label>
-				</fieldset>
-			) : null}
-
 			<div className="flex min-h-0 flex-1 flex-col gap-2">
 				<div className="flex items-center justify-between gap-2">
 					<label htmlFor="playground-media-body" className={labelClass}>
@@ -583,14 +546,14 @@ export function PlaygroundRequestPanel({
 						{t('applyTemplate')}
 					</button>
 				</div>
-				<textarea
+				<Textarea
+					className="min-h-[280px] flex-1 resize-y font-mono text-xs leading-6 xl:resize-none"
 					id="playground-media-body"
 					value={bodyText}
 					onChange={(event) => onBodyTextChange(event.target.value)}
 					rows={12}
 					disabled={sending}
 					spellCheck={false}
-					className={`${inputClass} min-h-[280px] flex-1 resize-y font-mono text-xs leading-6 xl:resize-none`}
 				/>
 			</div>
 

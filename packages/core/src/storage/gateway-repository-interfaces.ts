@@ -29,6 +29,7 @@ import type {
 	ProviderAdminRow,
 	ProviderAnalyticsRow,
 	ProviderReliabilityRow,
+	PublicModelListSnapshot,
 	RequestStatsByRangeRow,
 	RequestTimeseriesRow,
 	ThroughputSnapshot,
@@ -84,8 +85,9 @@ export interface AdminAnalyticsRepository {
 	queryModelAnalytics(options: {
 		start: string;
 		end: string;
-		tag?: string;
+		modelIds?: string[];
 		providerId?: string;
+		serviceName?: string;
 		userEmail?: string;
 		userId?: string;
 		apiKeyId?: string;
@@ -93,7 +95,7 @@ export interface AdminAnalyticsRepository {
 	queryDistinctModelTags(): Promise<string[]>;
 	queryUserAnalytics(options: { start: string; end: string; email?: string }): Promise<UserAnalyticsRow[]>;
 	queryKeyAnalytics(options: { start: string; end: string; userId: string }): Promise<KeyAnalyticsRow[]>;
-	queryProviderAnalytics(options: { start: string; end: string; tag?: string; modelId?: string; routeGroup?: string }): Promise<ProviderAnalyticsRow[]>;
+	queryProviderAnalytics(options: { start: string; end: string; modelIds?: string[]; modelId?: string; routeGroup?: string }): Promise<ProviderAnalyticsRow[]>;
 	queryProviderReliability(options: { start: string; end: string }): Promise<ProviderReliabilityRow[]>;
 	queryModelProviderReliability(options: { start: string; end: string }): Promise<ModelProviderReliabilityRow[]>;
 }
@@ -156,6 +158,7 @@ export interface ApiKeysRepository {
 
 export interface UsersRepository {
 	getById(id: string): Promise<UserRow | null>;
+	listByIds(ids: string[]): Promise<UserRow[]>;
 	getByExternalPair(externalSystem: string, externalUserId: string): Promise<UserRow | null>;
 	listByEmail(email: string): Promise<UserRow[]>;
 	list(options?: {
@@ -227,6 +230,8 @@ export interface ModelsRepository {
 export interface ModelRoutingRepository {
 	getModelById(id: string): Promise<ModelRow | null>;
 	listModelsWithActiveRoutes(): Promise<ModelRow[]>;
+	/** 公开模型列表专用精简快照查询（单次 batch/并发拉取模型、活跃路由、surfaces 与指定系统配置）。 */
+	loadPublicModelListSnapshot?(configKeys: readonly string[]): Promise<PublicModelListSnapshot>;
 	getModelRoutesByModelId(modelId: string): Promise<ModelRouteRow[]>;
 	resolveModelSurface(params: {
 		modelId: string;
@@ -483,14 +488,13 @@ export interface RequestLogsRepository {
 		userEmail?: string;
 		modelId?: string;
 		providerId?: string;
-		/** Match any of these `provider_id` values, or any provider of `providerKinds`. Combined with `providerId` when both are set. */
+		serviceName?: string;
+		/** Match any of these `provider_id` values, or any log with `provider_kind` in `providerKinds`. Combined with `providerId` when both are set. */
 		providerIds?: string[];
-		/** Provider kinds (`providers.kind`; empty string = unclassified), resolved against the current provider catalog. ORed with `providerIds`. */
+		/** Provider kind snapshots (`api_key_request_logs.provider_kind`; empty string = unclassified). ORed with `providerIds`. */
 		providerKinds?: string[];
-		/** Match any of these `model_id` values, or any model of `modelVendors`. Combined with `modelId` when both are set. */
+		/** Match any of these `model_id` values. Combined with `modelId` when both are set. */
 		modelIds?: string[];
-		/** Model vendors (`models.vendor`), resolved against the current model catalog. ORed with `modelIds`. */
-		modelVendors?: string[];
 		/** Rows must match at least one group. Conditions inside a group are ANDed. Combined with the other filters by AND. */
 		anyOf?: RequestLogMatchGroup[];
 		/** `model_id` prefix match. `%`, `_`, and `\` in the prefix are escaped. */

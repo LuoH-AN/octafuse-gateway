@@ -10,7 +10,6 @@
 | Cloudflare 外部用户快速部署 | [deployment/cloudflare-quickstart.md](./deployment/cloudflare-quickstart.md) |
 | Cloudflare Worker + Admin + D1（运维） | [deployment/cloudflare.md](./deployment/cloudflare.md) |
 | Docker / 自托管 / Postgres / MySQL | [deployment/docker.md](./deployment/docker.md) |
-| Zeabur 容器平台 | [deployment/zeabur.md](./deployment/zeabur.md) |
 
 ## 迁移与切换
 
@@ -37,6 +36,10 @@
 | 内置 OAuth 授权服务器：应用目录、动态注册、刷新令牌（迁移 0036，须先于 Proxy / Admin 执行；切换步骤见文内） | [migrations/0036-oauth-authorization-server.md](./migrations/0036-oauth-authorization-server.md) |
 | OAuth 机密客户端、手工客户端与客户端元数据文档（迁移 0037，须先于 Proxy / Admin 执行） | [migrations/0037-oauth-client-credentials.md](./migrations/0037-oauth-client-credentials.md) |
 | 供应商默认请求参数（迁移 0038，须先于 Proxy / Admin 执行） | [migrations/0038-provider-custom-params.md](./migrations/0038-provider-custom-params.md) |
+| 管理后台角色、账号与权限审计（迁移 0039，须先于 Admin 执行） | [migrations/0039-admin-rbac.md](./migrations/0039-admin-rbac.md) |
+| 请求日志供应商类型快照与查询解耦（迁移 0040，须先于 Proxy / Admin 执行） | [migrations/0040-request-log-provider-kind.md](./migrations/0040-request-log-provider-kind.md) |
+| MiniMax 生图旧版能力迁移与适配器名称统一（迁移 0041，含存量 `image-01*` 路由时须先于 Proxy / Admin 执行） | [migrations/0041-minimax-image-legacy-operation.md](./migrations/0041-minimax-image-legacy-operation.md) |
+| 公开模型列表活跃路由检索索引（迁移 0042，只加索引，顺序不限） | [migrations/0042-model-routes-status-index.md](./migrations/0042-model-routes-status-index.md) |
 | User audit 兼容导出移除说明 | [migrations/user-audit-legacy-exports.md](./migrations/user-audit-legacy-exports.md) |
 
 升级到 **2.3.0** 时应在同一维护窗口内按 **0020 → 0021 → 同版本 Proxy / Admin 部署**执行；0021 无旧策略 ID 别名，禁止新旧版本混跑。

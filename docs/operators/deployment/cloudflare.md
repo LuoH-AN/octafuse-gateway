@@ -2,7 +2,7 @@
 
 本文说明 **octafuse-gateway** 在 Cloudflare 上的运维路径：**本地 D1 开发**、**dev 演示（octafuse.dev）**、**生产 Git 自动部署**。
 
-**外部用户首次上云**（推荐）：[cloudflare-quickstart.md](./cloudflare-quickstart.md)（`npm run bootstrap:cloudflare`）。本页不替代该 quickstart。
+首次部署请按[从零部署指南](./cloudflare-quickstart.md)运行引导脚本，它会创建共享 D1 并部署两个 Worker。
 
 实例 env 文件约定：[cloudflare-worker/README.md](../../../cloudflare-worker/README.md)。表结构以 **`packages/core/migrations-d1/`** 为准。Docker 自托管见 [docker.md](./docker.md)。
 
@@ -32,7 +32,7 @@
 
 ## 1. 本地 Cloudflare 开发
 
-本机 Worker、不上线；步骤见 [users/quickstart.md](../../users/quickstart.md) §1。远程 deploy 后继续本地 dev 前须 `npm run gen:wrangler`，详见 [local-development.md §1](../../developers/local-development.md#️-本地-d1-与-database_id远程-deploy-后必读)。
+本机 Worker、不上线；步骤见 [users/quickstart.md](../../users/quickstart.md) §1。远程 deploy 后继续本地 dev 前须 `npm run gen:wrangler`，详见 [local-development.md §1](../../developers/local-development.md#远程部署后切回本地-d1)。
 
 ---
 
@@ -80,10 +80,10 @@ dev 演示**仅 CLI 发版**（有新 SQL 时先 `db:migrate:remote`）；生产
 |------|------|
 | `PROXY_WORKER_NAME` / `ADMIN_WORKER_NAME` | **须与 Cloudflare Dashboard 中的 Worker 名一致** |
 | `D1_DATABASE_NAME` | D1 逻辑名 |
-| `D1_DATABASE_ID` | 远程 deploy / migrate **必填**。写入生成的 `wrangler.jsonc` 后，本机 `dev:proxy`/`dev:admin` 会连**另一套**本地 D1；继续本地开发前执行 `npm run gen:wrangler`（见 [local-development.md §1](../../developers/local-development.md#️-本地-d1-与-database_id远程-deploy-后必读)） |
+| `D1_DATABASE_ID` | 远程 deploy / migrate **必填**。写入生成的 `wrangler.jsonc` 后，本机 `dev:proxy`/`dev:admin` 会连**另一套**本地 D1；继续本地开发前执行 `npm run gen:wrangler`（见 [local-development.md §1](../../developers/local-development.md#远程部署后切回本地-d1)） |
 | `D1_MIGRATIONS_WORKER_NAME` | 可选；仅 `wrangler d1 migrations` 配置名，**无需建 Worker** |
 | `PROXY_CUSTOM_DOMAIN` / `ADMIN_CUSTOM_DOMAIN` | 可选。多个主机名用逗号分隔，同一 Worker 挂多个入口 |
-| `STREAM_FIRST_CHUNK_TIMEOUT_MS` / `STREAM_IDLE_TIMEOUT_MS` / `USAGE_SAFETY_TIMEOUT_MS` / `STREAM_HEADERS_TIMEOUT_MS` | 可选。代理服务文本流式超时（毫秒）。写入 wrangler `vars`；空则代码默认 2 分钟 / 90 秒 / 10 分钟 / 60 秒。也可事后在 Dashboard **Settings → Variables** 覆盖。 |
+| `STREAM_FIRST_CHUNK_TIMEOUT_MS` / `STREAM_IDLE_TIMEOUT_MS` / `USAGE_SAFETY_TIMEOUT_MS` / `STREAM_HEADERS_TIMEOUT_MS` / `IMAGE_TIMEOUT_MS` / `ASR_TIMEOUT_MS` / `TTS_TIMEOUT_MS` / `EMBEDDING_TIMEOUT_MS` | 可选兜底。代理服务上游超时优先在 **Admin → 系统配置 →「路由与超时」**（`UPSTREAM_TIMEOUT_POLICY`，30s 热生效）调整，无需配置环境变量；仅未配置系统配置时回退这些变量或代码默认（`USAGE_SAFETY_TIMEOUT_MS` 仅走代码默认/环境变量）。 |
 
 ---
 
@@ -110,7 +110,7 @@ Cloudflare Dashboard → Worker → **设置（Settings）→ 构建（Builds）
 | `D1_DATABASE_ID` | ✅ | `npx wrangler d1 list`；**只放 Cloudflare Dashboard** |
 | `D1_MIGRATIONS_WORKER_NAME` | 可选 | 仅迁移脚本配置名 |
 | `PROXY_CUSTOM_DOMAIN` / `ADMIN_CUSTOM_DOMAIN` | 可选 | 写入 wrangler `routes`。多个主机名用逗号分隔，同一 Worker 挂多个入口，例如 `api.example.com,relay.example.com`。各域名所在 zone 须在同一 Cloudflare 账号 |
-| `STREAM_FIRST_CHUNK_TIMEOUT_MS` / `STREAM_IDLE_TIMEOUT_MS` / `USAGE_SAFETY_TIMEOUT_MS` / `STREAM_HEADERS_TIMEOUT_MS` | 可选 | 仅代理服务。文本流式超时（毫秒）；空则代码默认 2 分钟 / 90 秒 / 10 分钟 / 60 秒 |
+| `STREAM_FIRST_CHUNK_TIMEOUT_MS` / `STREAM_IDLE_TIMEOUT_MS` / `USAGE_SAFETY_TIMEOUT_MS` / `STREAM_HEADERS_TIMEOUT_MS` / `IMAGE_TIMEOUT_MS` / `ASR_TIMEOUT_MS` / `TTS_TIMEOUT_MS` / `EMBEDDING_TIMEOUT_MS` | 可选 | 仅代理服务兜底（优先走 Admin「路由与超时」热配置，按需写入 wrangler `vars`）。 |
 
 ### 构建 / 部署命令
 
@@ -202,11 +202,11 @@ npx wrangler d1 list
 - D1 迁移：`npx wrangler d1 execute <name> --remote --config packages/core/wrangler.d1.jsonc --command 'SELECT COUNT(*) AS applied FROM d1_migrations;'`
 - 日志：`npx wrangler tail`（Worker 名见 Build variables）
 
-### Workers Free 的 3 MiB 体积限制
-
-Cloudflare Workers Free 的单 Worker gzip 上限为 **3 MiB**。管理后台依赖 **`@opennextjs/cloudflare@1.19.4+`**（未使用 `ImageResponse` / `opengraph-image` 时不再误打包 `@vercel/og` / `resvg.wasm`）。部署输出的 `Total Upload ... gzip` 应低于套餐上限。若仍超限，检查是否误引入 OG 路由或过大依赖。若免费额度余量吃紧或流量上来，也推荐升级 [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/)（约 $5/月）——量大管饱，性价比极高。
-
 管理后台的 `wrangler.base.jsonc` 设置了 **`NEXT_PRIVATE_MINIMAL_MODE=1`**：本应用无 Next `middleware.ts`，用以避开 Workerd 上 `getMiddlewareManifest()` 动态 `require` 导致的全站 500（上游 [opennextjs-cloudflare#1232](https://github.com/opennextjs/opennextjs-cloudflare/issues/1232)）。若日后引入 middleware，需等上游正式修复后再去掉该变量。
+
+### 部署提示 Worker 体积超限
+
+分别查看代理服务和管理后台的 Wrangler 输出。将 `Total Upload` 与单个 Worker 的 **64 MiB** 未压缩上限比较。要定位管理后台的体积问题，可以先[在本地构建并检查部署包](./cloudflare-quickstart.md#如何检查管理后台的部署包体积)，再检查新加入的服务端依赖。[Cloudflare 体积限制](https://developers.cloudflare.com/workers/platform/limits/#worker-size)
 
 ---
 

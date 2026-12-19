@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listProviderQuotaKinds } from '@octafuse/core/provider-quota';
-import { isKnownProviderKind } from './catalog/provider-catalog-fixture';
 import {
 	CUSTOM_PROVIDER_KIND,
 	UNCLASSIFIED_PROVIDER_KIND_FILTER,
@@ -9,12 +7,14 @@ import {
 	compareProvidersByKindThenName,
 	formatProviderAccountLabel,
 	formatProviderPickerLabel,
+	liveProviderPickerLabel,
 	pickProviderCatalogText,
 	pickProviderKindLabel,
 	providerAccountIdentity,
 	providerCatalogLocale,
 	providerKindDisplayLabel,
 	providerKindFilterKey,
+	providerKindSnapshotLabels,
 	sortProvidersByKindThenName,
 } from './provider-kind';
 
@@ -145,12 +145,39 @@ describe('buildProviderKindFilterOptions', () => {
 	});
 });
 
-describe('provider quota kinds', () => {
-	it('only registers quota adapters for known provider templates', () => {
-		const kinds = listProviderQuotaKinds();
-		assert.ok(kinds.length > 0);
-		for (const kind of kinds) {
-			assert.equal(isKnownProviderKind(kind), true, kind);
-		}
+describe('providerKindSnapshotLabels', () => {
+	const kindLabelsByKind = {
+		'Google Gemini (Generative Language API)': {
+			en: 'Google Gemini',
+			zh: 'Google Gemini',
+		},
+		'Baidu Cloud Model Service (Guangzhou)': {
+			en: 'Baidu Cloud (Guangzhou)',
+			zh: '百度云（广州）',
+		},
+	};
+
+	it('resolves catalog labels for a deleted provider snapshot', () => {
+		const labels = providerKindSnapshotLabels('  Baidu Cloud Model Service (Guangzhou)  ', kindLabelsByKind);
+		assert.deepEqual(labels, { en: 'Baidu Cloud (Guangzhou)', zh: '百度云（广州）' });
+		assert.equal(
+			providerKindDisplayLabel({ kind: 'Baidu Cloud Model Service (Guangzhou)', kind_labels: labels }, 'zh', '自定义'),
+			'百度云（广州）',
+		);
+		assert.equal(
+			liveProviderPickerLabel(
+				{ kind: 'Google Gemini (Generative Language API)', kind_labels: providerKindSnapshotLabels('Google Gemini (Generative Language API)', kindLabelsByKind), name: '主账号' },
+				'zh',
+				'自定义',
+			),
+			'Google Gemini · 主账号',
+		);
+	});
+
+	it('returns null for empty, custom, unknown, or missing map', () => {
+		assert.equal(providerKindSnapshotLabels('', kindLabelsByKind), null);
+		assert.equal(providerKindSnapshotLabels(CUSTOM_PROVIDER_KIND, kindLabelsByKind), null);
+		assert.equal(providerKindSnapshotLabels('Unknown Provider', kindLabelsByKind), null);
+		assert.equal(providerKindSnapshotLabels('Baidu Cloud Model Service (Guangzhou)', undefined), null);
 	});
 });

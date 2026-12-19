@@ -4,6 +4,8 @@
 
 > 目标：本仓作为 Gateway 技术文档的单一事实来源；官网仓库 `octafuse-website` 负责品牌、导航、SEO、多语言呈现与面向使用者的轻量摘要，并通过 `sync/contract.json` 生成技术参考入口；同时杜绝把任何运行环境的真实密钥、Webhook、连接串写进 Git。
 
+提交前可运行 `npm run test:docs`。路径测试检查当前指南中相对路径的行内链接目标（含省略 `./` 的写法），以及反引号标出的完整 `packages/` 下的 TypeScript 文件路径。路径测试跳过围栏代码块、历史发布说明和迁移手册，不验证外部网址或章节锚点。另有测试检查 [Unreleased 和待发布 changeset](./maintainers/release-versioning.md) 中的行内链接，防止相对路径在子包的变更记录中失效。
+
 ## 1. 文档分层规则
 
 仓内文档按“与代码耦合度 / 可外移性”分为三层。新增或迁移文档时请显式归类。
@@ -58,8 +60,8 @@
 | 文档 / 目录 | 层级 | 备注 |
 |-------------|------|------|
 | `docs/developers/api/{public,user,admin,error-codes,README}.md` | L1 | 跟随路由与表结构演进 |
-| `docs/developers/architecture/{runtime-data,admin-layered}.md` | L1 | 与 `packages/core` / 部署矩阵强相关 |
-| `docs/developers/reference/{streaming-billing,user-audit-logs,provider-thinking-configs,provider-import-presets,native-provider-coverage}.md` | L1 | 行为与计费语义快照 |
+| `docs/developers/architecture/{runtime-data,admin-layered,proxy-request-lifecycle,error-handling-matrix}.md` | L1 | 与 `packages/core`、`packages/proxy` 运行时行为强相关 |
+| `docs/developers/reference/{system-config,streaming-billing,route-strategies,user-audit-logs,provider-thinking-configs,provider-import-presets,native-provider-coverage}.md` | L1 | 系统配置、流式超时、路由与计费/审计行为快照 |
 | `docs/operators/migrations/*.md` | L1 / L2 | 与历史兼容、数据迁移或运维切换相关；按内容是否绑定表结构判定 |
 | `docs/operators/deployment/README.md` 索引 | L2 | 入口文档 |
 | `docs/operators/deployment/cloudflare.md` | L2 | 通用 CF 部署模式 |

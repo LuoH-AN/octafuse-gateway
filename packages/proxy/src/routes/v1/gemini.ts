@@ -7,6 +7,7 @@ import { requireApiKey } from '../../middleware/auth';
 import { describeEmbeddingsOutcome, describeGeminiOutcome } from '../../services/accounting';
 import type { RouteResult } from '../../services/model-router';
 import { proxyGeminiContent, proxyGeminiEmbeddings } from '../../services/proxy';
+import { resolveEmbeddingTimeoutMs } from '../../services/upstream-timeout-env';
 import { buildRouteRequestBody } from '../../services/route-default-params';
 import { isTextConversionAdapter } from '@octafuse/core/adapters/registry';
 import { textConversionUpstreamBodyForLog } from '../../services/egress/text-conversion-driver';
@@ -169,8 +170,11 @@ geminiRoutes.post('/models/:modelAction', async (c) => {
 					rawModelId: parsedEmbed.modelId,
 				};
 			},
-			dispatch: ({ repos, routes, body, requestSignal, options }) =>
-				proxyGeminiEmbeddings(repos, routes, body.action, body.payload, body.search, requestSignal, options),
+			dispatch: ({ repos, routes, body, requestSignal, options, context }) =>
+				proxyGeminiEmbeddings(repos, routes, body.action, body.payload, body.search, requestSignal, {
+					...options,
+					upstreamTimeoutMs: resolveEmbeddingTimeoutMs(context.env),
+				}),
 			accounting: {
 				requestBodyForLog: (body) =>
 					finalizeRequestLogJson(geminiEmbedBodyRedactedForLog(body.payload, body.action)),

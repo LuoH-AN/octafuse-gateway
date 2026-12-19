@@ -1,9 +1,12 @@
 'use client';
 
+import { Button, Input, NativeSelect, SearchInput } from '@/components/ui/controls';
+import { deferQuery } from '@/lib/defer-query';
+import { AuditChangedPair } from '@/components/AuditChangedPair';
 import { AdminPageTitle } from '@/components/admin-page-title';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { replacePageQuery } from '@/lib/replace-page-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
@@ -15,7 +18,7 @@ import {
   KeyIcon,
   UserPlusIcon,
   UserMinusIcon,
-  MagnifyingGlassIcon,
+
   WalletIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
@@ -26,6 +29,8 @@ import {
   auditDiffRows,
   auditDisplayExtras,
   auditEnumLabel,
+  auditReasonOneLine,
+  auditSummaryDiffRows,
   parseAuditActorId,
   shortAuditId,
 } from '@/lib/audit-log-display';
@@ -55,7 +60,6 @@ import { auditFinancialRows, auditUserEmail } from './audit-log-presentation';
 export default function GatewayAuditLogsPage() {
   const t = useTranslations('auditLogs');
   const common = useTranslations('common');
-  const router = useRouter();
   const { businessTimezone, formatDate, formatTime } = useGatewayDateTime();
   const { isLoading: timezoneLoading } = useBusinessTimezoneContext();
   const { currency } = useBillingCurrency();
@@ -82,8 +86,8 @@ export default function GatewayAuditLogsPage() {
   const urlQuery = useMemo(() => auditQuery(filters, 'url'), [filters]);
   const apiQuery = useMemo(() => auditQuery(filters, 'api'), [filters]);
   useEffect(() => {
-    if (ready) router.replace(`/gateway/audit-logs?${urlQuery}`, { scroll: false });
-  }, [urlQuery, ready, router]);
+    if (ready) replacePageQuery('/gateway/audit-logs', urlQuery.toString());
+  }, [urlQuery, ready]);
   const fetchLogs = useCallback(async () => {
     if (!ready) return;
     const request = ++sequence.current;
@@ -120,9 +124,7 @@ export default function GatewayAuditLogsPage() {
       setOptionsError(t('ui.optionsFailed'));
     }
   }, [t]);
-  useEffect(() => {
-    void fetchOptions();
-  }, [fetchOptions]);
+  useEffect(() => deferQuery(fetchOptions), [fetchOptions]);
   const update = <K extends keyof AuditFilters>(key: K, value: AuditFilters[K]) =>
     setFilters((current) => ({
       ...current,
@@ -193,8 +195,6 @@ export default function GatewayAuditLogsPage() {
       reset: () => update('reasons', null),
     },
   ].filter((item) => item.value);
-  const inputClass =
-    'h-10 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700';
   const hasFilters = Boolean(filters.email || scope !== 'changes' || advanced.length);
   const totalPages = Math.ceil(total / 50);
   return (
@@ -220,7 +220,7 @@ export default function GatewayAuditLogsPage() {
             disabled={loading}
             aria-label={t('ui.refresh')}
             title={t('ui.refresh')}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 disabled:opacity-40"
           >
             <ArrowPathIcon className="h-4 w-4" aria-hidden />
           </button>
@@ -229,20 +229,15 @@ export default function GatewayAuditLogsPage() {
       <section aria-label={t('ui.filters')} className="admin-filter-surface mb-5 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-0 flex-1 basis-60 sm:max-w-xs">
-            <MagnifyingGlassIcon
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
-              aria-hidden
-            />
-            <input
-              type="search"
+            <SearchInput
               value={filters.email}
               onChange={(event) => update('email', event.target.value)}
               aria-label={t('filters.userEmail')}
               placeholder={t('ui.searchEmail')}
-              className={`${inputClass} pl-9`}
             />
           </div>
-          <select
+          <NativeSelect
+            className="w-44 max-w-full"
             aria-label={t('ui.eventScope')}
             value={scope}
             onChange={(event) =>
@@ -255,7 +250,6 @@ export default function GatewayAuditLogsPage() {
                   : [...API_KEY_BUDGET_AUDIT_EVENT_TYPES]
               )
             }
-            className="h-10 w-44 max-w-full min-w-0 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700"
           >
             <option value="changes">{t('ui.changeRecords')}</option>
             <option value="usage">{t('eventTypes.usage_charge')}</option>
@@ -263,7 +257,7 @@ export default function GatewayAuditLogsPage() {
             <option value="custom" disabled>
               {t('ui.customEvents')}
             </option>
-          </select>
+          </NativeSelect>
           <AdaptiveFilterGroup
             label={t('ui.moreFilters')}
             activeCount={advanced.length + Number(scope === 'custom')}
@@ -357,11 +351,11 @@ export default function GatewayAuditLogsPage() {
               ).map((field) => (
                 <label key={field.key} className="block space-y-2 text-xs text-gray-500">
                   {field.label}
-                  <input
+                  <Input
+                    className="font-mono text-xs"
                     value={filters[field.key]}
                     onChange={(event) => update(field.key, event.target.value)}
                     placeholder={field.placeholder}
-                    className={`${inputClass} font-mono text-xs`}
                   />
                 </label>
               ))}
@@ -425,9 +419,9 @@ export default function GatewayAuditLogsPage() {
           aria-busy={loading}
           className={`overflow-x-auto ${loading && logs.length ? 'opacity-60' : ''}`}
         >
-          <table className="admin-data-table w-full min-w-[60rem] table-fixed">
+          <table className="admin-data-table w-full min-w-[68rem] table-fixed">
             <colgroup>
-              {['20%', '18%', '16%', '18%', '18%', '10%'].map((width, index) => (
+              {['17%', '15%', '12%', '19%', '18%', '19%'].map((width, index) => (
                 <col key={index} style={{ width }} />
               ))}
             </colgroup>
@@ -465,10 +459,8 @@ export default function GatewayAuditLogsPage() {
                 const email = auditUserEmail(item);
                 const money = auditFinancialRows(item);
                 const changes = auditDiffRows(item);
-                const count =
-                  money.cycle.filter((row) => row.changed).length +
-                  money.wallet.filter((row) => row.changed).length +
-                  changes.length;
+                const preview = auditSummaryDiffRows(changes).slice(0, 3);
+                const reason = auditReasonOneLine(extra.reason_code, extra.reason_text);
                 const Icon =
                   item.event_type === 'user_created'
                     ? UserPlusIcon
@@ -510,7 +502,7 @@ export default function GatewayAuditLogsPage() {
                         setDetail({ item, tab: 'overview' });
                       }
                     }}
-                    className="cursor-pointer align-middle hover:bg-gray-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-500"
+                    className="cursor-pointer align-middle hover:bg-gray-50/50 ui-focus"
                   >
                     <td className="overflow-hidden px-4 py-3.5">
                       <div className="flex min-w-0 items-start gap-2.5">
@@ -532,6 +524,11 @@ export default function GatewayAuditLogsPage() {
                           >
                             {auditEnumLabel(t, 'sourceChannels', extra.source)}
                           </p>
+                          {reason.title && (
+                            <p className="mt-1 line-clamp-2 break-words text-xs text-gray-700" title={reason.title}>
+                              {extra.reason_text || reason.line}
+                            </p>
+                          )}
                           <p className="mt-1 flex flex-wrap gap-x-2 text-xs tabular-nums text-gray-500">
                             <span>{formatDate(item.created_at)}</span>
                             <span>{formatTime(item.created_at)}</span>
@@ -588,7 +585,15 @@ export default function GatewayAuditLogsPage() {
                         summary
                       />
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="space-y-1 px-4 py-3.5">
+                      {preview.map((row, index) => (
+                        <div key={index} className="text-xs">
+                          <span className="block truncate font-mono text-gray-600" title={row.field}>{row.field}</span>
+                          <span className="line-clamp-2 break-words [overflow-wrap:anywhere]" title={`${row.before} → ${row.after}`}>
+                            <AuditChangedPair changed before={row.before} after={row.after} />
+                          </span>
+                        </div>
+                      ))}
                       <button
                         type="button"
                         onClick={(event) => {
@@ -598,7 +603,8 @@ export default function GatewayAuditLogsPage() {
                         className="inline-flex max-w-full items-center gap-1 text-xs text-gray-500 hover:text-gray-950"
                       >
                         <span>
-                          {count ? t('ui.changeCount', { count }) : t('labels.viewChangeDetail')}
+                          {t('labels.viewChangeDetail')}
+                          {changes.length > preview.length && ` · ${t('labels.more', { count: changes.length - preview.length })}`}
                         </span>
                         <ChevronRightIcon className="h-3 w-3 shrink-0" aria-hidden />
                       </button>
@@ -618,25 +624,23 @@ export default function GatewayAuditLogsPage() {
           </span>
           {totalPages > 1 && (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
                 disabled={loading || filters.page <= 1}
                 onClick={() => update('page', filters.page - 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 disabled:opacity-40"
+                controlSize="compact"
               >
                 {common('previous')}
-              </button>
+              </Button>
               <span className="text-xs tabular-nums text-gray-500">
                 {common('pageOf', { page: filters.page, totalPages })}
               </span>
-              <button
-                type="button"
+              <Button
                 disabled={loading || filters.page >= totalPages}
                 onClick={() => update('page', filters.page + 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 disabled:opacity-40"
+                controlSize="compact"
               >
                 {common('next')}
-              </button>
+              </Button>
             </div>
           )}
         </div>

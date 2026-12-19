@@ -11,7 +11,7 @@ import {
 } from '@/lib/audio-transcriptions';
 import { embeddingBodyTemplateFor } from '@/lib/embeddings';
 import { isDashScopeAsyncFileAdapter } from '@octafuse/core/adapters/registry';
-import { resolveModelKind, type ModelKindFields } from '@octafuse/core/db/model-kind';
+import { resolveModelKind, type ModelKind, type ModelKindFields } from '@octafuse/core/db/model-kind';
 import { extraHeadersFromCustomParams, mergeRouteRequestBody, mergeUpstreamHeaders, splitRouteCustomParams } from '@octafuse/core/route-custom-params';
 import {
 	imageBodyTemplateFor,
@@ -39,9 +39,7 @@ import {
 } from '@/lib/playground/samples';
 import { normalizeProtocol } from '@/lib/playground/usage-parsing';
 import { TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
-import { convertTextRequest, responsesToGeminiRequest } from '@octafuse/core/text-protocol';
-import type { AdminModelRow } from '@/lib/services/admin/types';
-import type { ModelKindFilter } from '../models/types';
+import { convertResponsesRequest, convertTextRequest } from '@octafuse/core/text-protocol';
 import type { RouteListRow } from './types';
 
 export {
@@ -56,11 +54,12 @@ export {
 
 /** Start from the selected upstream operation, so an edits route cannot silently become generation. */
 export function defaultImageOperationForRoute(route: Pick<RouteListRow, 'upstream_protocol' | 'upstream_operation'>): ImageOperation {
-	return normalizeProtocol(route.upstream_protocol) === 'openai' && route.upstream_operation === 'images.edits' ? 'edits' : 'generations';
+	const proto = normalizeProtocol(route.upstream_protocol);
+	return (proto === 'openai' || proto === 'minimax') && route.upstream_operation === 'images.edits'
+		? 'edits'
+		: 'generations';
 }
 
-export const inputClass =
-	'min-h-10 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-100';
 export const labelClass = 'block text-xs font-medium text-gray-500 normal-case tracking-normal mb-1';
 export const panelClass = 'admin-editor-panel rounded-xl border border-gray-200 bg-white p-4 space-y-4';
 export const codeBlockClass =
@@ -97,10 +96,6 @@ export const BODY_TEMPLATES: Record<string, string> = {
 	anthropic: LLM_SAMPLE_BODIES.anthropic.connectivity,
 	gemini: LLM_SAMPLE_BODIES.gemini.connectivity,
 };
-
-export function resolveRouteModelKind(m: AdminModelRow | undefined): ModelKindFilter {
-	return m ? resolveModelKind(m) : 'llm';
-}
 
 export function isRouteActive(status: string): boolean {
 	return status.trim().toLowerCase() === 'active';
@@ -312,7 +307,7 @@ export function previewPlaygroundMergedBody(input: {
 	if (conversion) {
 		try {
 			userBody = conversion.request.operation === 'responses'
-				? responsesToGeminiRequest(userBody)
+				? convertResponsesRequest(conversion.upstream.protocol, userBody, userBody.stream === true)
 				: convertTextRequest(conversion.request.protocol, conversion.upstream.protocol, userBody, conversion.request.protocol === 'gemini' ? input.geminiAction === 'streamGenerateContent' : userBody.stream === true);
 		}
 		catch { return { status: 'invalid' }; }
@@ -365,11 +360,11 @@ export function routeMatchesSearch(route: RouteListRow, query: string): boolean 
 
 export function templateForRoute(
 	route: RouteListRow,
-	model: ModelKindFields | undefined,
+	model: ModelKindFields | ModelKind | undefined,
 	imageOperation: ImageOperation = 'generations',
 ): string {
 	const proto = normalizeProtocol(route.upstream_protocol);
-	const kind = model ? resolveModelKind(model) : 'llm';
+	const kind = typeof model === 'string' ? model : model ? resolveModelKind(model) : 'llm';
 	const isImage = kind === 'image';
 	const isEmbedding = kind === 'embedding';
 	if (isEmbedding && (proto === 'openai' || proto === 'gemini')) {
@@ -427,7 +422,7 @@ export function templateForRoute(
 			adapter: route.adapter,
 			modelId: route.model_id,
 			providerModelName: route.provider_model_name,
-			operation: imageOperation,
+			operation: proto === 'minimax' && route.upstream_operation === 'images.edits' ? 'edits' : imageOperation,
 		});
 	}
 	const family = resolvePlaygroundLlmFamily(route);
@@ -507,9 +502,4 @@ export function matchPlaygroundLlmSample(
 		}
 	}
 	return null;
-}
-
-/** @deprecated Use matchPlaygroundLlmSample('openai_responses', bodyText) */
-export function matchResponsesPlaygroundSample(bodyText: string): PlaygroundLlmSampleId | null {
-	return matchPlaygroundLlmSample('openai_responses', bodyText);
 }

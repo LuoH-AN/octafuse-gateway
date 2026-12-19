@@ -13,6 +13,7 @@ import {
 	parseRoutePricingSchedule,
 	type DailyScheduleWindow,
 } from '@octafuse/core/db/pricing-schedule';
+import { findNonFinitePricingNumber } from '@/lib/model-preset';
 import { badRequest } from './errors';
 
 function serializeImagePricingConfig(image: ImagePricingConfig): Record<string, unknown> {
@@ -92,6 +93,14 @@ function assertImageBillingProfileConstraints(profile: ParsedPricingProfile): vo
 }
 
 function validatePricingProfileJson(json: string): string {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(json);
+	} catch {
+		// The profile parser below reports invalid JSON and unsupported shapes.
+	}
+	const invalid = findNonFinitePricingNumber(raw);
+	if (invalid) throw badRequest(`${invalid} must be a finite number`);
 	const profile = parsePricingProfile(json);
 	if (!profile) {
 		throw badRequest(
@@ -206,6 +215,8 @@ export function coerceModelPricingProfileInput(raw: unknown): string | null {
 		return validatePricingProfileJson(t);
 	}
 	if (typeof raw === 'object' && !Array.isArray(raw)) {
+		const invalid = findNonFinitePricingNumber(raw);
+		if (invalid) throw badRequest(`${invalid} must be a finite number`);
 		const t = JSON.stringify(raw);
 		return validatePricingProfileJson(t);
 	}
@@ -366,11 +377,4 @@ export function assertRoutePriceOverrideFactors(normalizedJson: string | null): 
 			throw badRequest(coerced.message);
 		}
 	}
-}
-
-/**
- * @deprecated Use `assertRoutePriceOverrideFactors`. Nested metered/charged tiers are no longer required.
- */
-export function assertRoutePriceOverrideHasMeteredAndCharged(normalizedJson: string | null): void {
-	assertRoutePriceOverrideFactors(normalizedJson);
 }

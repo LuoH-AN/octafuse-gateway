@@ -1,4 +1,5 @@
 'use client';
+import { Input, NativeSelect, SearchInput } from '@/components/ui/controls';
 import { AdminContentMark } from '@/components/admin-content-mark';
 
 import { useTranslations } from 'next-intl';
@@ -9,7 +10,7 @@ import type { KeyboardEvent } from 'react';
 import { AdminInspector } from '@/components/admin-inspector';
 import { CheckIcon, ArrowsRightLeftIcon, WrenchScrewdriverIcon } from '@heroicons/react/24/outline';
 import type { SimulatorProtocol } from '@/lib/simulator/endpoint';
-import { inputClass, labelClass, panelClass } from '../simulator-utils';
+import { labelClass, panelClass } from '../simulator-utils';
 import type { AdminModelRow, RouteListRow } from '../types';
 
 function onListboxKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -56,6 +57,8 @@ type Props = {
 	modelsInKindTotal: number;
 	selectedModelId: string;
 	onSelectModel: (id: string) => void;
+	manualRouting: boolean;
+	onManualModelChange: (id: string) => void;
 	routeGroup: string;
 	onRouteGroupChange: (g: string) => void;
 	routeGroupsForModel: string[];
@@ -84,6 +87,8 @@ export function SimulatorRoutingPanel({
 	modelsInKindTotal,
 	selectedModelId,
 	onSelectModel,
+	manualRouting,
+	onManualModelChange,
 	routeGroup,
 	onRouteGroupChange,
 	routeGroupsForModel,
@@ -176,15 +181,16 @@ export function SimulatorRoutingPanel({
 				</div>
 			) : (
 				<>
+					{manualRouting ? <Input aria-label={t('model')} placeholder={t('model')}
+						disabled={disabled} value={selectedModelId} onChange={(event) => onManualModelChange(event.target.value.trim())} /> : (
 					<div className="flex min-h-0 flex-1 flex-col">
-						<input
+						<SearchInput
+							className="mb-2"
 							id="simulator-model-search"
-							type="search"
 							disabled={disabled}
 							placeholder={t('modelFilterPlaceholder')}
 							value={filterModel}
 							onChange={(e) => onFilterModelChange(e.target.value)}
-							className={`${inputClass} mb-2`}
 							autoComplete="off"
 							aria-label={t('model')}
 						/>
@@ -240,18 +246,17 @@ export function SimulatorRoutingPanel({
 								filtered: filteredModels.length,
 							})}
 						</p>
-					</div>
+					</div>)}
 
 					<div className="shrink-0 space-y-2 border-t border-gray-100 pt-2">
 						<div>
 							<label className={labelClass} htmlFor="simulator-route-group">
 								{t('routeGroupOptional')}
 							</label>
-							<select
+							<NativeSelect
 								id="simulator-route-group"
 								value={routeGroup === 'default' ? '' : routeGroup}
 								onChange={(e) => onRouteGroupChange(e.target.value)}
-								className={inputClass}
 								disabled={disabled || !selectedModelId}
 							>
 								<option value="">{t('defaultRouteGroup')}</option>
@@ -262,7 +267,7 @@ export function SimulatorRoutingPanel({
 											{g}
 										</option>
 									))}
-							</select>
+							</NativeSelect>
 						</div>
 						{(protocol === 'dashscope' || protocol === 'elevenlabs') &&
 						selectedModelIsAudio &&
@@ -271,19 +276,19 @@ export function SimulatorRoutingPanel({
 								<label className={labelClass} htmlFor="simulator-realtime-operation">
 									{t('realtimeOperation')}
 								</label>
-								<select
+								<NativeSelect
+									className="font-mono"
 									id="simulator-realtime-operation"
 									disabled={disabled}
 									value={realtimeOperation ?? ''}
 									onChange={(e) => onRealtimeOperationChange(e.target.value)}
-									className={`${inputClass} font-mono`}
 								>
 									{realtimeOperationOptions.map((operation) => (
 										<option key={operation} value={operation}>
 											{operation}
 										</option>
 									))}
-								</select>
+								</NativeSelect>
 							</div>
 						) : null}
 						<AdminInspector

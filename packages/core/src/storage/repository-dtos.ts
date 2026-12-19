@@ -3,7 +3,28 @@
  * 数值列在 SQLite / PG 驱动下可能为 number 或 string，读侧统一为 `number | string` 的联合或经映射后的 number。
  */
 
-import type { ApiKeyRateLimit, ModelRouteRow } from '../types';
+import type { ApiKeyRateLimit, ModelRouteRow, ModelRow } from '../types';
+
+/** 公开模型列表用精简活跃路由行（不含 custom_params / provider_name 等管理端字段）。 */
+export interface PublicActiveModelRouteRow {
+	model_id: string;
+	status: string;
+	priority: number;
+	weight?: number;
+	route_group: string;
+	price_override: string | null;
+	upstream_protocol: string;
+	route_pool_id: string | null;
+	/** JSON array of surfaces attached to this target's pool. */
+	surfaces: string | null;
+}
+
+/** 公开模型列表（`GET /v1/models` / `GET /catalog/models`）一次批量拉取的精简快照。 */
+export interface PublicModelListSnapshot {
+	models: ModelRow[];
+	routes: PublicActiveModelRouteRow[];
+	configs: Record<string, string | null>;
+}
 
 /** 管理端密钥列表行（`getAllApiKeys`，JOIN `users`）。 */
 export interface AdminApiKeyListItem {
@@ -144,6 +165,8 @@ export interface ModelAnalyticsRow {
 /** 分析：按用户邮箱聚合。 */
 export interface UserAnalyticsRow {
 	user_email: string;
+	/** 组内任一 `user_id`（应用层批量关联用户预算用）；日志查询本身不 JOIN `users` */
+	user_id?: string | null;
 	request_count: number;
 	input_tokens: number;
 	output_tokens: number;
@@ -152,10 +175,10 @@ export interface UserAnalyticsRow {
 	standard_cost: number;
 	distinct_models: number;
 	last_active_at: string | null;
-	budget_max: number | null;
-	budget_spent: number | null;
-	wallet_granted: number | null;
-	wallet_spent: number | null;
+	budget_max?: number | null;
+	budget_spent?: number | null;
+	wallet_granted?: number | null;
+	wallet_spent?: number | null;
 	success_count: number;
 	error_count: number;
 }
@@ -180,6 +203,8 @@ export interface KeyAnalyticsRow {
 export interface ProviderAnalyticsRow {
 	provider_id: string;
 	provider_name: string | null;
+	provider_kind?: string | null;
+	service_name?: string | null;
 	request_count: number;
 	charged_cost: number;
 	metered_cost: number;
@@ -261,6 +286,8 @@ export interface EntityCountSnapshot {
 export interface ProviderReliabilityRow {
 	provider_id: string;
 	provider_name: string | null;
+	provider_kind?: string | null;
+	service_name?: string | null;
 	request_count: number;
 	success_count: number;
 	error_count: number;
@@ -287,6 +314,8 @@ export interface ModelProviderReliabilityRow {
 	model_id: string;
 	provider_id: string;
 	provider_name: string | null;
+	provider_kind?: string | null;
+	service_name?: string | null;
 	request_count: number;
 	success_count: number;
 	avg_latency_ms: number | null;

@@ -1,5 +1,8 @@
 'use client';
 
+import { Button, IconButton, Input, NativeSelect, SearchInput } from '@/components/ui/controls';
+import { useHasOpened } from '@/lib/use-has-opened';
+import { deferQuery } from '@/lib/defer-query';
 import { MultiplierBadge } from '@/components/financial-value';
 
 import { AdminContentMark } from '@/components/admin-content-mark';
@@ -25,7 +28,7 @@ import { LogRangeControl } from './log-range-control';
 import { readRequestLogFilters, requestLogDuration, requestLogQuery } from './request-log-query';
 import { dashboardErrorSummary } from '@/components/dashboard/dashboard-presentation';
 import { useLocale, useTranslations } from 'next-intl';
-import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useMemo, useCallback } from 'react';
 import {
 	ArrowUpIcon,
 	ArrowDownLeftIcon,
@@ -48,10 +51,11 @@ import {
 	ChevronRightIcon,
 	ClipboardDocumentIcon,
 	ClockIcon,
-	MagnifyingGlassIcon,
+
 	XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { readApiJson } from '@/lib/api-json';
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
 import type { GatewayModel, GatewayModelRoute, GatewayProvider, GatewayRequestLog } from '@/lib/types';
 import { compareRouteGroupsForDisplay, normalizeRouteGroup } from '@/lib/route-group-ui';
 import { findGatewayToolById, GATEWAY_TOOLS_PROVIDER_ID } from '@/lib/gateway-tools';
@@ -85,8 +89,10 @@ import {
 	liveProviderPickerLabel,
 	providerKindDisplayLabel,
 	providerKindFilterKey,
+	providerKindSnapshotLabels,
 	sortProvidersByKindThenName,
 	UNCLASSIFIED_PROVIDER_KIND_FILTER,
+	type ProviderKindLabels,
 } from '@/lib/provider-kind';
 import { UPSTREAM_PROTOCOLS } from '@/lib/upstream-protocol';
 import { requestLogProtocolPath, requestSurfacePath } from '../routes/route-utils';
@@ -113,7 +119,15 @@ import tableStyles from './request-log-table.module.css';
 import { formatRequestCostMultiplier, requestLogUsageMetrics, type UsageMetric } from './request-log-values';
 
 /** `/api/admin/models` 列表项（tags 解析为数组） */
-type ModelListItem = Omit<GatewayModel, 'tags'> & { tags: string[] };
+type ModelListItem = Pick<GatewayModel, 'id' | 'display_name'> & Partial<Pick<GatewayModel, 'vendor' | 'input_modalities' | 'output_modalities'>> & { tags?: string[] };
+type ProviderFilterOption = Pick<GatewayProvider, 'id' | 'name' | 'kind' | 'kind_labels'>;
+type FilterOptions = {
+	models: { id: string; name: string }[];
+	providers: ProviderFilterOption[];
+	kind_labels_by_kind?: Record<string, ProviderKindLabels>;
+	routeGroups: { id: string; name: string }[];
+	mcp: { id: string; name: string }[];
+};
 
 const byLabel = (a: { label: string }, b: { label: string }) =>
 	a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
@@ -125,7 +139,7 @@ const byLabel = (a: { label: string }, b: { label: string }) =>
 function buildModelGroups(catalog: readonly ModelListItem[], kinds: readonly string[] | null): GroupedFilterGroup[] {
 	const byVendor = new Map<string, GroupedFilterGroup['items']>();
 	for (const model of catalog) {
-		if (kinds !== null && !kinds.includes(resolveModelKind(model))) continue;
+		if (kinds !== null && model.tags && !kinds.includes(resolveModelKind(model))) continue;
 		const vendor = normalizeModelVendorInput(model.vendor);
 		const label = model.display_name?.trim() || model.id;
 		const items = byVendor.get(vendor) ?? [];
@@ -140,6 +154,7 @@ function buildModelGroups(catalog: readonly ModelListItem[], kinds: readonly str
 export default function GatewayRequestLogsPage() {
 	const t = useTranslations('requestLogs');
 	const tCommon = useTranslations('common');
+	const tAccount = useTranslations('analytics.columns');
 	const tDashboard = useTranslations('dashboard');
 	const tOptions = useTranslations('options');
 	const tKind = useTranslations('providers.kind');
@@ -170,6 +185,7 @@ export default function GatewayRequestLogsPage() {
 	const [filterModels, setFilterModels] = useState<GroupedSelection>(EMPTY_GROUPED_SELECTION);
 	/** 供应商多选：`groups` 是供应商类型，`items` 是供应商。 */
 	const [filterProviders, setFilterProviders] = useState<GroupedSelection>(EMPTY_GROUPED_SELECTION);
+	const [filterServiceName, setFilterServiceName] = useState<string>();
 	/** 链接带来的具体工具（`tool:*` / `mcp:{slug}/{tool}`），筛选栏里没有对应的选择框，用标签显示。 */
 	const [filterInvocationModel, setFilterInvocationModel] = useState('');
 	const [filterUserEmail, setFilterUserEmail] = useState('');
@@ -184,19 +200,22 @@ export default function GatewayRequestLogsPage() {
 	const [filterProtocol, setFilterProtocol] = useState('');
 
 	const [modelCatalog, setModelCatalog] = useState<ModelListItem[]>([]);
-	const [providerCatalog, setProviderCatalog] = useState<GatewayProvider[]>([]);
-	const [routesCatalog, setRoutesCatalog] = useState<GatewayModelRoute[]>([]);
-	/** MCP 服务只在类型面板里用到：打开面板或已选了某个 MCP 服务时再取。`null` 表示还没取到。 */
+	const [providerCatalog, setProviderCatalog] = useState<ProviderFilterOption[]>([]);
+	const [kindLabelsByKind, setKindLabelsByKind] = useState<Record<string, ProviderKindLabels>>({});
+	const [routesCatalog, setRoutesCatalog] = useState<Pick<GatewayModelRoute, 'route_group'>[]>([]);
+	const permissions = useAdminPagePermissions();
+	const readCatalog = permissions.includes('models.read') && permissions.includes('providers.read') && permissions.includes('routes.read');
+	const readMcp = permissions.includes('mcp.read');
+	const catalogFromFilterOptions = !readCatalog || !readMcp;
+	/** 聚合筛选项已包含 MCP 服务。使用独立目录时才需要按需加载。 */
 	const [mcpServers, setMcpServers] = useState<{ slug: string; name: string }[] | null>(null);
-	const mcpServersRequested = useRef(false);
 	const [kindPickerOpened, setKindPickerOpened] = useState(false);
-	const wantMcpServers = kindPickerOpened || filterKinds.some((term) => term.startsWith('mcp:'));
+	const wantMcpServers = useHasOpened(kindPickerOpened || filterKinds.some((term) => term.startsWith('mcp:')));
 
 	useEffect(() => {
-		if (!wantMcpServers || mcpServersRequested.current) return;
-		mcpServersRequested.current = true;
+		if (!wantMcpServers || catalogFromFilterOptions) return;
 		let cancelled = false;
-		(async () => {
+		const cancel = deferQuery(async () => {
 			try {
 				const data = await readApiJson<{ slug: string; name: string }[]>(await fetch('/api/admin/mcp-servers'));
 				if (cancelled) return;
@@ -205,16 +224,29 @@ export default function GatewayRequestLogsPage() {
 				console.error('Fetch MCP servers for filters:', e);
 				if (!cancelled) setMcpServers([]);
 			}
-		})();
+		});
 		return () => {
+			cancel();
 			cancelled = true;
 		};
-	}, [wantMcpServers]);
+	}, [wantMcpServers, catalogFromFilterOptions]);
 
 	useEffect(() => {
 		let cancelled = false;
-		(async () => {
+		const cancel = deferQuery(async () => {
 			try {
+				if (catalogFromFilterOptions) {
+					const result = await readApiJson<FilterOptions>(await fetch('/api/admin/request-logs/filter-options'));
+					if (!cancelled && result.success && result.data) {
+						const options = result.data;
+						setModelCatalog(options.models.map(({ id, name }) => ({ id, display_name: name })));
+						setProviderCatalog(options.providers);
+						setKindLabelsByKind(options.kind_labels_by_kind ?? {});
+						setRoutesCatalog(options.routeGroups.map(({ id }) => ({ route_group: id })));
+						setMcpServers(options.mcp.map(({ id, name }) => ({ slug: id, name })));
+					}
+					return;
+				}
 				const [mr, pr, rr] = await Promise.all([
 					fetch('/api/admin/models'),
 					fetch('/api/admin/providers'),
@@ -227,16 +259,20 @@ export default function GatewayRequestLogsPage() {
 				]);
 				if (cancelled) return;
 				if (md.success && md.data) setModelCatalog(md.data);
-				if (pd.success && pd.data) setProviderCatalog(pd.data);
+				if (pd.success && pd.data) {
+					setProviderCatalog(pd.data);
+					setKindLabelsByKind((pd as { kind_labels_by_kind?: Record<string, ProviderKindLabels> }).kind_labels_by_kind ?? {});
+				}
 				if (rd.success && rd.data) setRoutesCatalog(rd.data);
 			} catch (e) {
 				console.error('Fetch gateway catalog for filters:', e);
 			}
-		})();
+		});
 		return () => {
+			cancel();
 			cancelled = true;
 		};
-	}, []);
+	}, [catalogFromFilterOptions]);
 
 	useEffect(() => {
 		if (timezoneLoading || filtersReady) return;
@@ -250,6 +286,7 @@ export default function GatewayRequestLogsPage() {
 			setFilterStatus(filters.status);
 			setFilterModels(filters.models);
 			setFilterProviders(filters.providers);
+			setFilterServiceName(filters.serviceName);
 			setFilterInvocationModel(filters.invocationModel);
 			setFilterModelPrefix(filters.modelPrefix ?? '');
 			setFilterUserEmail(filters.email);
@@ -271,6 +308,7 @@ export default function GatewayRequestLogsPage() {
 				status: filterStatus,
 				models: filterModels,
 				providers: filterProviders,
+				serviceName: filterServiceName,
 				invocationModel: filterInvocationModel,
 				modelPrefix: filterModelPrefix,
 				email: filterUserEmail,
@@ -286,6 +324,7 @@ export default function GatewayRequestLogsPage() {
 			filterStatus,
 			filterModels,
 			filterProviders,
+			filterServiceName,
 			filterInvocationModel,
 			filterModelPrefix,
 			filterUserEmail,
@@ -305,14 +344,14 @@ export default function GatewayRequestLogsPage() {
 	}, [modelCatalog]);
 
 	const providerById = useMemo(() => {
-		const map = new Map<string, GatewayProvider>();
+		const map = new Map<string, ProviderFilterOption>();
 		for (const provider of providerCatalog) {
 			map.set(provider.id, provider);
 		}
 		return map;
 	}, [providerCatalog]);
 
-	/** 日志只存账号名快照。类型从当前目录补上，显示「类型 · 别名」；目录里没有的账号仍用快照名。 */
+	/** 日志存账号名与类型快照。存活账号优先用当前目录补全，已删除账号若有类型快照也继续显示「类型 · 别名」。 */
 	const providerRouteLabel = useCallback(
 		(log: GatewayRequestLog): string => {
 			const snapshot = log.provider_name?.trim() || '';
@@ -327,9 +366,21 @@ export default function GatewayRequestLogsPage() {
 					snapshot || providerId
 				);
 			}
+			if (log.provider_kind != null && providerId !== GATEWAY_TOOLS_PROVIDER_ID) {
+				return liveProviderPickerLabel(
+					{
+						kind: log.provider_kind,
+						kind_labels: providerKindSnapshotLabels(log.provider_kind, kindLabelsByKind),
+						name: snapshot || providerId,
+					},
+					locale,
+					tKind('custom'),
+					snapshot || providerId
+				);
+			}
 			return snapshot || providerId;
 		},
-		[providerById, locale, tKind]
+		[providerById, kindLabelsByKind, locale, tKind]
 	);
 
 	const kindTree = useRequestLogKindTree(filterKinds, mcpServers);
@@ -755,6 +806,7 @@ export default function GatewayRequestLogsPage() {
 		}
 		if (!modelFilterFitsKinds(filterInvocationModel, kinds)) setFilterInvocationModel('');
 		if (!scope.invocation && isInvocationModelId(filterModelPrefix)) setFilterModelPrefix('');
+		setFilterServiceName(undefined);
 		setFilterKinds(kinds);
 		setPage(1);
 	};
@@ -811,6 +863,7 @@ export default function GatewayRequestLogsPage() {
 	const providerChips = groupedChips('provider', tCommon('provider'), providerGroups, filterProviders, changeProviders);
 	// 链接带来的具体工具（如某个 MCP 工具）没有对应的选择框，用标签显示并允许移除。
 	const advancedFilters = [
+		{ label: tAccount('providerAccount'), value: filterServiceName === undefined ? '' : filterServiceName || '—', clear: () => setFilterServiceName(undefined) },
 		{
 			label: t('kindFilter.toolChip'),
 			value: filterInvocationModel,
@@ -842,6 +895,7 @@ export default function GatewayRequestLogsPage() {
 			advancedFilters.length
 	);
 	const clearFilters = () => {
+		setFilterServiceName(undefined);
 		setFilterKinds([]);
 		setFilterStatus('');
 		setFilterModels(EMPTY_GROUPED_SELECTION);
@@ -856,7 +910,6 @@ export default function GatewayRequestLogsPage() {
 		setRangeValue({ preset: 'custom', start_date: '', end_date: '' });
 		setPage(1);
 	};
-	const selectClass = 'h-10 min-w-0 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-600';
 	/** 常驻筛选项与「更多筛选」里的项用同一种标题：选中值后仍能看出是哪个筛选。 */
 	const fieldClass = 'block min-w-0 space-y-2 text-xs text-gray-500';
 	const detailInvocationSource = detailLog ? resolveInvocationSource(detailLog) : null;
@@ -911,31 +964,24 @@ export default function GatewayRequestLogsPage() {
 					<label className={`${fieldClass} flex-1 basis-60 sm:max-w-xs`}>
 						{t('filters.userEmail')}
 						<div className="relative">
-							<MagnifyingGlassIcon
-								className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
-								aria-hidden
-							/>
-							<input
-								type="search"
+							<SearchInput
 								value={filterUserEmail}
 								onChange={(e) => {
 									setFilterUserEmail(e.target.value);
 									setPage(1);
 								}}
 								placeholder={t('filters.emailPlaceholder')}
-								className="h-10 w-full rounded-lg border border-gray-200 bg-white pl-9 pr-3 text-sm text-gray-900"
 							/>
 						</div>
 					</label>
 					<label className={`${fieldClass} w-32`}>
 						{tCommon('status')}
-						<select
+						<NativeSelect
 							value={filterStatus}
 							onChange={(e) => {
 								setFilterStatus(e.target.value);
 								setPage(1);
 							}}
-							className={`${selectClass} block w-full`}
 						>
 							<option value="">{t('ui.allStatuses')}</option>
 							{['success', 'error', 'incomplete', 'cancelled'].map((status) => (
@@ -943,7 +989,7 @@ export default function GatewayRequestLogsPage() {
 									{tOptions(`requestStatus.${status}`)}
 								</option>
 							))}
-						</select>
+						</NativeSelect>
 					</label>
 					<RequestLogKindPicker
 						className="w-44"
@@ -989,39 +1035,38 @@ export default function GatewayRequestLogsPage() {
 						extra={<>
 						<label className="block space-y-2 text-xs text-gray-500">
 							{t('filters.apiKeyId')}
-							<input
+							<Input
+								className="font-mono text-xs"
 								value={filterApiKeyId}
 								onChange={(e) => {
 									setFilterApiKeyId(e.target.value);
 									setPage(1);
 								}}
 								placeholder={t('filters.apiKeyPlaceholder')}
-								className={`${selectClass} block w-full font-mono text-xs`}
 							/>
 						</label>
 						<label className="block space-y-2 text-xs text-gray-500">
 							{t('filters.requestId')}
-							<input
+							<Input
+								className="font-mono text-xs"
 								value={filterLogId}
 								onChange={(e) => {
 									setFilterLogId(e.target.value);
 									setPage(1);
 								}}
 								placeholder={t('filters.requestIdPlaceholder')}
-								className={`${selectClass} block w-full font-mono text-xs`}
 							/>
 						</label></>}
 					>
 						<label className="admin-adaptive-field block space-y-2 text-xs text-gray-500" title={modelOnlyHint}>
 							{t('filters.protocol')}
-							<select
+							<NativeSelect
 								value={filterProtocol}
 								disabled={!kindScope.model}
 								onChange={(e) => {
 									setFilterProtocol(e.target.value);
 									setPage(1);
 								}}
-								className={`${selectClass} block w-full disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400`}
 							>
 								<option value="">{tCommon('all')}</option>
 								{UPSTREAM_PROTOCOLS.map((protocol) => (
@@ -1029,18 +1074,17 @@ export default function GatewayRequestLogsPage() {
 										{protocol}
 									</option>
 								))}
-							</select>
+							</NativeSelect>
 						</label>
 						<label className="admin-adaptive-field block space-y-2 text-xs text-gray-500" title={modelOnlyHint}>
 							{t('filters.routeGroup')}
-							<select
+							<NativeSelect
 								value={filterRouteGroup}
 								disabled={!kindScope.model}
 								onChange={(e) => {
 									setFilterRouteGroup(e.target.value);
 									setPage(1);
 								}}
-								className={`${selectClass} block w-full disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400`}
 							>
 								<option value="">{tCommon('all')}</option>
 								{routeGroupSelectOptions.map((item) => (
@@ -1048,7 +1092,7 @@ export default function GatewayRequestLogsPage() {
 										{item.label}
 									</option>
 								))}
-							</select>
+							</NativeSelect>
 						</label>
 					</AdaptiveFilterGroup>
 					{hasFilters && (
@@ -1106,7 +1150,7 @@ export default function GatewayRequestLogsPage() {
 						{pendingCount > 0 ? t('live.pending', { count: pendingCount }) : newCount > 0 ? t('live.received', { count: newCount })
 							: pausedHint || t('live.following')}
 					</span>
-					{pendingCount > 0 && <button type="button" onClick={applyPending} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-blue-100 focus-visible:outline-blue-600">
+					{pendingCount > 0 && <button type="button" onClick={applyPending} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-blue-100 ui-focus">
 						<ArrowUpIcon className="h-3.5 w-3.5" aria-hidden />{t('live.showLatest')}
 					</button>}
 				</div>
@@ -1181,7 +1225,7 @@ export default function GatewayRequestLogsPage() {
 										}
 									}}
 									aria-haspopup="dialog"
-									className="cursor-pointer align-middle hover:bg-gray-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-500"
+									className="cursor-pointer align-middle hover:bg-gray-50/50 ui-focus"
 								>
 									<td className="overflow-hidden px-4 py-3.5 text-xs">
 										<div className="flex items-center gap-2">
@@ -1262,25 +1306,23 @@ export default function GatewayRequestLogsPage() {
 					<span className="text-xs text-gray-500">{t('ui.detailHint')}</span>
 					{totalPages > 1 && (
 						<div className="flex items-center gap-2">
-							<button
-								type="button"
+							<Button
 								onClick={() => setPage(page - 1)}
 								disabled={page <= 1 || isLoading}
-								className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 disabled:opacity-40"
+								controlSize="compact"
 							>
 								{tCommon('previous')}
-							</button>
+							</Button>
 							<span className="text-xs tabular-nums text-gray-500">
 								{tCommon('pageOf', { page, totalPages })}
 							</span>
-							<button
-								type="button"
+							<Button
 								onClick={() => setPage(page + 1)}
 								disabled={page >= totalPages || isLoading}
-								className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 disabled:opacity-40"
+								controlSize="compact"
 							>
 								{tCommon('next')}
-							</button>
+							</Button>
 						</div>
 					)}
 				</div>
@@ -1316,14 +1358,12 @@ export default function GatewayRequestLogsPage() {
 									</button>
 								</div>
 							</div>
-							<button
-								type="button"
+							<IconButton
 								aria-label={tCommon('close')}
 								onClick={() => setDetailLog(null)}
-								className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100"
 							>
 								<XMarkIcon className="h-5 w-5" aria-hidden />
-							</button>
+							</IconButton>
 						</header>
 						<div className="admin-dialog-body min-h-0 overflow-y-auto overscroll-contain">
 							{detailInvocationSource ? (
@@ -1349,13 +1389,11 @@ export default function GatewayRequestLogsPage() {
 							<span className="text-xs text-gray-500">
 								{formatShortDate(detailLog.created_at)} {formatTime(detailLog.created_at)}
 							</span>
-							<button
-								type="button"
+							<Button
 								onClick={() => setDetailLog(null)}
-								className="h-9 rounded-lg border border-gray-200 bg-white px-4 text-xs text-gray-700"
 							>
 								{tCommon('close')}
-							</button>
+							</Button>
 						</footer>
 					</div>
 				</div>
@@ -1375,14 +1413,12 @@ export default function GatewayRequestLogsPage() {
 								<ClockIcon className="h-4 w-4 text-gray-400" aria-hidden />
 								{t('timing.helpTitle')}
 							</h2>
-							<button
-								type="button"
+							<IconButton
 								aria-label={tCommon('close')}
 								onClick={() => setTimingHelpLog(null)}
-								className="rounded-lg p-2 text-gray-400 hover:bg-gray-100"
 							>
 								<XMarkIcon className="h-4 w-4" aria-hidden />
-							</button>
+							</IconButton>
 						</header>
 						<div className="admin-dialog-body min-h-0 overflow-y-auto p-5">
 							<div className="grid gap-3 sm:grid-cols-2">
@@ -1419,13 +1455,11 @@ export default function GatewayRequestLogsPage() {
 							</details>
 						</div>
 						<footer className="admin-dialog-footer flex shrink-0 justify-end border-t border-gray-100 bg-gray-50 px-5 py-3">
-							<button
-								type="button"
+							<Button
 								onClick={() => setTimingHelpLog(null)}
-								className="h-9 rounded-lg border border-gray-200 bg-white px-4 text-xs"
 							>
 								{tCommon('close')}
-							</button>
+							</Button>
 						</footer>
 					</div>
 				</div>

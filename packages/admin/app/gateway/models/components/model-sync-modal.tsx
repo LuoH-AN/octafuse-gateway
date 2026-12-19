@@ -1,5 +1,6 @@
 'use client';
 
+import { Button, IconButton } from '@/components/ui/controls';
 import { AdminContentMark } from '@/components/admin-content-mark';
 
 import { useAdminDialog } from '@/components/use-admin-dialog';
@@ -76,9 +77,11 @@ function ScalarDiff({ field }: { field: ModelSyncScalarField }) {
 function PricingDiff({
 	field,
 	currency,
+	exchangeRate,
 }: {
 	field: ModelSyncPricingField;
 	currency: string;
+	exchangeRate?: number;
 }) {
 	const t = useTranslations('models.sync');
 	return (
@@ -88,7 +91,11 @@ function PricingDiff({
 					className="mt-0.5 h-4 w-4 shrink-0"
 					aria-hidden
 				/>
-				<span>{t('pricingHint', { currency })}</span>
+				<span>
+					{field.converted && exchangeRate != null
+						? t('pricingConvertedHint', { currency, rate: exchangeRate })
+						: t('pricingHint', { currency })}
+				</span>
 			</p>
 			<div className="overflow-x-auto">
 				<table className="w-full min-w-[32rem] table-fixed text-left text-xs">
@@ -137,11 +144,12 @@ function FieldBlock(props: {
 	model: ModelSyncModelEntry;
 	field: ModelSyncField;
 	currency: string;
+	exchangeRate?: number;
 	apply: boolean;
 	disabled: boolean;
 	onToggle: () => void;
 }) {
-	const { model, field, currency, apply, disabled, onToggle } = props;
+	const { model, field, currency, exchangeRate, apply, disabled, onToggle } = props;
 	const t = useTranslations('models.sync');
 	const title = t(`field.${field.key}`);
 
@@ -149,7 +157,7 @@ function FieldBlock(props: {
 		if (wantApply !== apply) onToggle();
 	};
 	const segment = (active: boolean, tone: 'official' | 'keep') =>
-		`px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 disabled:opacity-50 ${
+		`px-2.5 py-1 text-xs font-medium transition-colors ui-focus disabled:opacity-50 ${
 			active
 				? tone === 'official'
 					? 'admin-primary'
@@ -170,7 +178,9 @@ function FieldBlock(props: {
 						STATUS_STYLE[field.status]
 					}`}
 				>
-					{t(`status.${field.status}`)}
+					{field.key === 'pricing_profile' && field.status === 'added'
+						? t('pricingAdded')
+						: t(`status.${field.status}`)}
 				</span>
 				<div
 					role="radiogroup"
@@ -200,7 +210,7 @@ function FieldBlock(props: {
 				</div>
 			</div>
 			{field.key === 'pricing_profile' ? (
-				<PricingDiff field={field} currency={currency} />
+				<PricingDiff field={field} currency={currency} exchangeRate={exchangeRate} />
 			) : (
 				<ScalarDiff field={field} />
 			)}
@@ -212,8 +222,9 @@ function ModelBlock(props: {
 	sync: ModelSyncState;
 	model: ModelSyncModelEntry;
 	currency: string;
+	exchangeRate?: number;
 }) {
-	const { sync, model, currency } = props;
+	const { sync, model, currency, exchangeRate } = props;
 	const t = useTranslations('models.sync');
 	const tCard = useTranslations('models.card');
 	const selectedCount = sync.selectedFieldsOf(model).length;
@@ -238,22 +249,27 @@ function ModelBlock(props: {
 								count: model.active_routes_count,
 						  })}`}
 				</span>
-				<button
-					type="button"
+				<Button
 					onClick={() => void sync.runApply([model.model_id])}
 					disabled={sync.submitting || selectedCount === 0}
-					className="ml-auto rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+					controlSize="compact" className="ml-auto"
 				>
 					{t('applyModel', { count: selectedCount })}
-				</button>
+				</Button>
 			</header>
 			<div className="space-y-3 p-4">
+				{model.pricing_error && (
+					<p className="break-words rounded-md bg-red-50 px-2.5 py-2 text-sm text-red-800">
+						{model.pricing_error}
+					</p>
+				)}
 				{model.fields.map((field) => (
 					<FieldBlock
 						key={field.key}
 						model={model}
 						field={field}
 						currency={currency}
+						exchangeRate={exchangeRate}
 						apply={Boolean(
 							sync.selection[modelSyncSelectionKey(model.model_id, field.key)]
 						)}
@@ -270,8 +286,9 @@ function GroupPanel(props: {
 	sync: ModelSyncState;
 	group: ModelSyncVendorGroup;
 	currency: string;
+	exchangeRate?: number;
 }) {
-	const { sync, group, currency } = props;
+	const { sync, group, currency, exchangeRate } = props;
 	const t = useTranslations('models.sync');
 	return (
 		<div className="space-y-4">
@@ -284,22 +301,20 @@ function GroupPanel(props: {
 					<p className="text-xs text-gray-500">{t('groupHint')}</p>
 				</div>
 				<div className="ml-auto flex flex-wrap gap-2">
-					<button
-						type="button"
+					<Button
 						onClick={() => sync.setGroupFields(group, true)}
 						disabled={sync.submitting}
-						className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+						controlSize="compact"
 					>
 						{t('useOfficialAll')}
-					</button>
-					<button
-						type="button"
+					</Button>
+					<Button
 						onClick={() => sync.setGroupFields(group, false)}
 						disabled={sync.submitting}
-						className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+						controlSize="compact"
 					>
 						{t('keepCurrentAll')}
-					</button>
+					</Button>
 				</div>
 			</div>
 			{group.models.map((model) => (
@@ -308,6 +323,7 @@ function GroupPanel(props: {
 					sync={sync}
 					model={model}
 					currency={currency}
+					exchangeRate={exchangeRate}
 				/>
 			))}
 		</div>
@@ -354,11 +370,9 @@ export function ModelSyncModal({ sync }: ModelSyncModalProps) {
 						<p className="mt-1 text-xs text-gray-500">{t('subtitle')}</p>
 					</div>
 					<div className="flex items-center gap-1">
-						<button
-							type="button"
+						<IconButton
 							onClick={() => void sync.reload()}
 							disabled={sync.loading || sync.submitting}
-							className="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
 							aria-label={t('recheck')}
 							title={t('recheck')}
 						>
@@ -366,16 +380,15 @@ export function ModelSyncModal({ sync }: ModelSyncModalProps) {
 								className={`h-5 w-5 ${sync.loading ? 'animate-spin' : ''}`}
 								aria-hidden
 							/>
-						</button>
-						<button
-							type="button"
+						</IconButton>
+						<IconButton
 							onClick={sync.close}
 							disabled={sync.submitting}
-							className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
+							controlSize="compact"
 							aria-label={tCommon('close')}
 						>
 							<XMarkIcon className="h-5 w-5" aria-hidden />
-						</button>
+						</IconButton>
 					</div>
 				</div>
 
@@ -398,7 +411,7 @@ export function ModelSyncModal({ sync }: ModelSyncModalProps) {
 												type="button"
 												onClick={() => sync.setActiveVendor(group.vendor)}
 												aria-current={active ? 'true' : undefined}
-												className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${
+												className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm ui-focus ${
 													active
 														? 'bg-gray-100 text-gray-950'
 														: 'text-gray-700 hover:bg-gray-100'
@@ -454,6 +467,7 @@ export function ModelSyncModal({ sync }: ModelSyncModalProps) {
 								sync={sync}
 								group={activeGroup}
 								currency={report.billing_currency}
+								exchangeRate={report.exchange_rate}
 							/>
 						) : null}
 					</div>
@@ -480,36 +494,31 @@ export function ModelSyncModal({ sync }: ModelSyncModalProps) {
 						</div>
 					)}
 					{report && report.groups.length > 0 ? (
-						<button
-							type="button"
+						<Button
 							onClick={sync.resetToDefaults}
 							disabled={sync.submitting}
-							className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
 						>
 							{t('resetDefaults')}
-						</button>
+						</Button>
 					) : null}
-					<button
-						type="button"
+					<Button
 						onClick={sync.close}
 						disabled={sync.submitting}
-						className="rounded-md border border-gray-300 px-4 py-2 text-gray-700 hover:bg-white disabled:opacity-50"
 					>
 						{tCommon('close')}
-					</button>
+					</Button>
 					{hasAnything && (
-						<button
-							type="button"
+						<Button
 							onClick={() => void sync.runApply()}
 							disabled={
 								sync.submitting || sync.loading || sync.totals.fields === 0
 							}
-							className="rounded-md admin-primary px-4 py-2 text-white hover:bg-gray-800 disabled:opacity-50"
+							tone="primary"
 						>
 							{sync.submitting
 								? t('applying')
 								: t('applyAll', { count: sync.totals.models })}
-						</button>
+						</Button>
 					)}
 				</div>
 			</div>

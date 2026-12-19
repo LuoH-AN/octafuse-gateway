@@ -1,6 +1,9 @@
+import { consumeSse, parseDataLine, type SsePayload, type SseState } from './sse-data';
+import { withStreamDisconnect, type StreamDisconnect } from './stream-disconnect';
 import { applyRouteExtraHeaders, applyVertexOpenAiModelPrefix, resolveProviderUpstreamSecret, resolveUpstreamEndpoint } from '@octafuse/core';
 import type { RouteResult } from '../model-router';
 import type { UsageFromStream } from '../proxy';
+import type { ProxyDispatchResult } from '../failover-dispatch';
 import { buildRouteRequestBody } from '../route-default-params';
 import { sanitizeRewrappedHeaders } from './response-headers';
 import {
@@ -9,20 +12,25 @@ import {
 	unsupportedResponsesToolType,
 	withoutOptionalResponsesWebSearch,
 } from './openai-responses-compat';
-import { isSensitiveUpstreamResponse } from '../user-model-circuit-breaker';
+import { GatewayErrorCode } from '../gateway-error-codes';
+import { normalizeUpstreamError } from '../upstream-error-normalizer';
 import { extractUpstreamRequestId, normalizeUpstreamId } from './upstream-request-id';
 import type { RequestTimingAttempt, RequestTimingCollector } from '../request-timing';
 import {
 	peekResponseFirstEvent,
 	type FirstEventTimeoutOptions,
 } from '../stream-first-event-timeout';
-import { fetchUntilHeaders, type UpstreamHeadersTimeoutOptions } from './upstream-fetch-timeout';
+import {
+	fetchUntilHeaders,
+	type UpstreamHeadersTimeoutOptions,
+} from './upstream-fetch-timeout';
 import {
 	applyStreamIdleTimeout,
 	createStreamIdleClock,
 	readWithIdleTimeout,
 	STREAM_IDLE_TIMEOUT_CODE,
 	STREAM_IDLE_TIMEOUT_MESSAGE,
+	type StreamIdleClock,
 	type StreamIdleClockOptions,
 } from './stream-idle-timeout';
 
@@ -45,7 +53,6 @@ const EMPTY_USAGE_LOCAL: UsageFromStream = {
 	raw_usage: null,
 };
 
-const POST_DISCONNECT_DRAIN_MS = 90_000;
 
 const TERMINAL_EVENT_TYPES = new Set([
 	'response.completed',
@@ -117,14 +124,11 @@ type ResponsesEvent = {
  */
 export function ensureResponsesSequenceNumber(
 	line: string,
-	nextSeq: { value: number },
+	nextSeq: SequenceCounter,
+	parsed = parseDataLine(line),
 ): string {
-	if (!line.startsWith('data: ')) return line;
-	const payload = line.slice(6).trim();
-	if (!payload || payload === '[DONE]') return line;
+	if (!parsed || parsed === '[DONE]') return line;
 	try {
-		const parsed = JSON.parse(payload) as unknown;
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return line;
 		const normalized = normalizeResponsesOutputPayload(parsed as Record<string, unknown>);
 		const event = normalized as ResponsesEvent;
 		if (typeof event.sequence_number === 'number') {
@@ -142,9 +146,8 @@ export function ensureResponsesSequenceNumber(
 	}
 }
 
-type SSEState = { lineBuffer: string };
+type SequenceCounter = { value: number };
 
-const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 function numberOrZero(value: unknown): number {
@@ -222,12 +225,10 @@ export function processResponsesDataLine(
 	line: string,
 	usage: UsageFromStream,
 	timing?: RequestTimingCollector | null,
+	parsed = parseDataLine(line),
 ): boolean {
-	if (!line.startsWith('data: ')) return false;
-	const data = line.slice(6).trim();
-	if (!data || data === '[DONE]') return data === '[DONE]';
+	if (!parsed || parsed === '[DONE]') return parsed === '[DONE]';
 	try {
-		const parsed = JSON.parse(data) as ResponsesEvent;
 		return applyResponsesEvent(parsed, usage, timing).terminal;
 	} catch {
 		return false;
@@ -236,7 +237,7 @@ export function processResponsesDataLine(
 
 /** 上游静默 EOF 时的兜底 error 事件；必须带 `sequence_number`（严格 serde 客户端必填）。 */
 export function syntheticMissingTerminalEvent(
-	nextSeq: { value: number },
+	nextSeq: SequenceCounter,
 	error: { message: string; code: string } = {
 		message: 'Upstream stream ended without a terminal Responses event',
 		code: 'responses.incomplete_stream',
@@ -258,34 +259,34 @@ async function pumpResponsesWithUsageTracking(
 	downstream: WritableStream<Uint8Array>,
 	usage: UsageFromStream,
 	resolveUsage: (u: UsageFromStream) => void,
-	requestSignal?: AbortSignal,
+	control: StreamDisconnect,
+	idleClock: StreamIdleClock,
 	timing?: RequestTimingCollector | null,
-	idleOptions?: StreamIdleClockOptions,
 ): Promise<void> {
+	const decoder = new TextDecoder();
 	const reader = upstream.getReader();
 	const writer = downstream.getWriter();
-	const state: SSEState = { lineBuffer: '' };
+	const state: SseState = { lineBuffer: '' };
 	// 缺失 sequence_number 时的兜底注入计数器（从 0 递增，见 ensureResponsesSequenceNumber）。
 	const nextSeq = { value: 0 };
 	let clientDisconnected = false;
-	let disconnectTime = 0;
 	let sawTerminal = false;
-	const idleClock = createStreamIdleClock(idleOptions);
+	const onData = (line: string, parsed: SsePayload) => {
+		if (processResponsesDataLine(line, usage, timing, parsed)) sawTerminal = true;
+		return ensureResponsesSequenceNumber(line, nextSeq, parsed);
+	};
 
-	const onAbort = (): void => {
+	control.attach(reader, () => {
 		usage.cancelled = true;
 		clientDisconnected = true;
-	};
-	requestSignal?.addEventListener('abort', onAbort);
+	}, writer);
 
 	const writeChunk = async (text: string): Promise<void> => {
 		if (!text || clientDisconnected) return;
 		try {
-			await writer.write(encoder.encode(text));
+			await control.write(writer, encoder.encode(text));
 		} catch {
-			clientDisconnected = true;
-			disconnectTime = Date.now();
-			usage.cancelled = true;
+			control.disconnect();
 			console.log(
 				'[Gateway Responses] client disconnected, draining upstream for usage input_tokens=%s output_tokens=%s',
 				usage.input_tokens,
@@ -316,40 +317,15 @@ async function pumpResponsesWithUsageTracking(
 			}
 			const { done, value } = chunk;
 			idleClock.noteChunk(value);
+			if (value?.byteLength) timing?.markFirstByte();
+			if (value) state.lineBuffer += decoder.decode(value, { stream: true });
+			await writeChunk(consumeSse(state, onData, done || !value));
 			if (done || !value) {
-				if (state.lineBuffer.trim()) {
-					const line = state.lineBuffer.trim();
-					state.lineBuffer = '';
-					if (processResponsesDataLine(line, usage, timing)) sawTerminal = true;
-					await writeChunk(ensureResponsesSequenceNumber(line, nextSeq) + '\n');
-				}
 				if (!sawTerminal && !clientDisconnected) {
 					usage.stream_error =
 						usage.stream_error ?? 'Upstream stream ended without a terminal Responses event';
 					await writeChunk(syntheticMissingTerminalEvent(nextSeq));
 				}
-				break;
-			}
-
-			if (value.byteLength > 0) timing?.markFirstByte();
-			state.lineBuffer += decoder.decode(value, { stream: true });
-			const lines = state.lineBuffer.split('\n');
-			state.lineBuffer = lines.pop() ?? '';
-
-			let forward = '';
-			for (const line of lines) {
-				if (processResponsesDataLine(line, usage, timing)) sawTerminal = true;
-				forward += ensureResponsesSequenceNumber(line, nextSeq) + '\n';
-			}
-			await writeChunk(forward);
-
-			if (
-				clientDisconnected &&
-				disconnectTime > 0 &&
-				Date.now() - disconnectTime > POST_DISCONNECT_DRAIN_MS
-			) {
-				console.log('[Gateway Responses] drain timeout, resolving with partial usage');
-				await reader.cancel();
 				break;
 			}
 		}
@@ -364,7 +340,6 @@ async function pumpResponsesWithUsageTracking(
 			}
 		}
 	} finally {
-		requestSignal?.removeEventListener('abort', onAbort);
 		timing?.markStreamComplete();
 		resolveUsage(usage);
 		try {
@@ -381,19 +356,20 @@ async function pumpResponsesWithUsageTracking(
 
 function streamResponseWithUsage(
 	response: Response,
-	requestSignal?: AbortSignal,
+	control: StreamDisconnect,
 	timing?: RequestTimingCollector | null,
 	idleOptions?: StreamIdleClockOptions,
-): { response: Response; usagePromise: Promise<UsageFromStream> } {
+): Omit<ProxyDispatchResult, 'upstreamRequestId'> {
 	let resolveUsage!: (u: UsageFromStream) => void;
 	const usagePromise = new Promise<UsageFromStream>((resolve) => {
 		resolveUsage = resolve;
 	});
 
 	const usage: UsageFromStream = { ...EMPTY_USAGE_LOCAL };
+	const idleClock = createStreamIdleClock(idleOptions);
 	const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
 
-	pumpResponsesWithUsageTracking(response.body!, writable, usage, resolveUsage, requestSignal, timing, idleOptions).catch(
+	pumpResponsesWithUsageTracking(response.body!, writable, usage, resolveUsage, control, idleClock, timing).catch(
 		() => {
 			// resolveUsage already called in finally
 		},
@@ -414,6 +390,7 @@ function streamResponseWithUsage(
 			headers,
 		}),
 		usagePromise,
+		meta: { streamUsage: { usage, lastProgressAt: idleClock.lastProgressAt } },
 	};
 }
 
@@ -477,7 +454,7 @@ export async function dispatchOpenAiResponsesRoute(
 	timing?: RequestTimingCollector | null,
 	attempt?: RequestTimingAttempt,
 	options?: FirstEventTimeoutOptions & StreamIdleClockOptions & UpstreamHeadersTimeoutOptions,
-): Promise<{ response: Response; usagePromise: Promise<UsageFromStream>; upstreamRequestId: string | null }> {
+): Promise<ProxyDispatchResult> {
 	const url = resolveUpstreamEndpoint('openai', 'responses', route.providerEndpoints, {
 		providerId: route.providerId,
 	});
@@ -488,72 +465,90 @@ export async function dispatchOpenAiResponsesRoute(
 	});
 
 	const isStreamRequest = (requestBody as { stream?: unknown }).stream === true;
-	const headers = applyRouteExtraHeaders(
-		{ 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-		route.customParams,
-	);
-	const send = (wireBody: Record<string, unknown>) => fetchUntilHeaders(url, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify(wireBody),
-		}, isStreamRequest ? options?.headersTimeoutMs : undefined);
-	let response = await send(requestBody);
-	const fallback = withoutOptionalResponsesWebSearch(requestBody);
-	if (response.status === 400 && fallback) {
-		const errorText = await response.text();
-		const unsupportedTool = unsupportedResponsesToolType(response.status, errorText);
-		if (unsupportedTool && fallback.disabledTools.includes(unsupportedTool) &&
-			!isSensitiveUpstreamResponse(response.status, response.headers.get('content-type'), errorText)) {
-			// 只在上游明确拒绝可选搜索时重试一次，支持搜索的渠道保持原请求。
-			requestSignal?.throwIfAborted();
-			console.warn('[Gateway Responses] upstream rejected optional web search; retrying without it', {
-				providerId: route.providerId,
-				disabledTools: fallback.disabledTools,
-			});
-			const retried = await send(fallback.body);
-			const retryHeaders = sanitizeRewrappedHeaders(retried.headers);
-			retryHeaders.set('X-Octafuse-Disabled-Tools', fallback.disabledTools.join(','));
-			retryHeaders.append('Warning', '299 Octafuse "Upstream does not support built-in web search; optional tool disabled"');
-			response = new Response(retried.body, { status: retried.status, statusText: retried.statusText, headers: retryHeaders });
-		} else {
-			response = new Response(errorText, {
-				status: response.status,
-				statusText: response.statusText,
-				headers: sanitizeRewrappedHeaders(response.headers),
-			});
+	return withStreamDisconnect(options, isStreamRequest, requestSignal, async (control) => {
+		const headers = applyRouteExtraHeaders(
+			{ 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+			route.customParams,
+		);
+		const send = (wireBody: Record<string, unknown>) =>
+			fetchUntilHeaders(
+				url,
+				{
+					method: 'POST',
+					headers,
+					body: JSON.stringify(wireBody),
+				},
+				isStreamRequest ? options?.headersTimeoutMs : undefined,
+				control.beforeFirstEvent,
+			);
+		let response = await send(requestBody);
+		const fallback = withoutOptionalResponsesWebSearch(requestBody);
+		if (response.status === 400 && fallback) {
+			const errorText = await response.text();
+			const unsupportedTool = unsupportedResponsesToolType(response.status, errorText);
+			const isSensitive =
+				normalizeUpstreamError({
+					status: response.status,
+					contentType: response.headers.get('content-type'),
+					bodyText: errorText,
+				}).internalCode === GatewayErrorCode.upstreamContentFilter;
+			if (unsupportedTool && fallback.disabledTools.includes(unsupportedTool) && !isSensitive) {
+				// 只在上游明确拒绝可选搜索时重试一次，支持搜索的渠道保持原请求。
+				requestSignal?.throwIfAborted();
+				console.warn('[Gateway Responses] upstream rejected optional web search; retrying without it', {
+					providerId: route.providerId,
+					disabledTools: fallback.disabledTools,
+				});
+				const retried = await send(fallback.body);
+				const retryHeaders = sanitizeRewrappedHeaders(retried.headers);
+				retryHeaders.set('X-Octafuse-Disabled-Tools', fallback.disabledTools.join(','));
+				retryHeaders.append('Warning', '299 Octafuse "Upstream does not support built-in web search; optional tool disabled"');
+				response = new Response(retried.body, {
+					status: retried.status,
+					statusText: retried.statusText,
+					headers: retryHeaders,
+				});
+			} else {
+				response = new Response(errorText, {
+					status: response.status,
+					statusText: response.statusText,
+					headers: sanitizeRewrappedHeaders(response.headers),
+				});
+			}
 		}
-	}
-	timing?.markAttemptHeaders(attempt, response.status);
-	const upstreamRequestId = extractUpstreamRequestId(response.headers);
+		timing?.markAttemptHeaders(attempt, response.status);
+		const upstreamRequestId = extractUpstreamRequestId(response.headers);
 
-	if (response.ok && response.body) {
-		const contentType = response.headers.get('Content-Type') ?? '';
-		if (contentType.includes('application/json')) {
-			const result = await nonStreamResponseWithUsage(response, timing);
+		if (response.ok && response.body) {
+			const contentType = response.headers.get('Content-Type') ?? '';
+			if (contentType.includes('application/json')) {
+				const result = await nonStreamResponseWithUsage(response, timing);
+				return { ...result, upstreamRequestId };
+			}
+			const peeked = await peekResponseFirstEvent(
+				response,
+				options?.firstEventTimeoutMs ?? 0,
+				`protocol=openai-responses providerId=${route.providerId}`,
+				control.beforeFirstEvent,
+			);
+			if (peeked.timedOut) {
+				return {
+					response: peeked.response,
+					usagePromise: Promise.resolve(EMPTY_USAGE_LOCAL),
+					upstreamRequestId,
+				};
+			}
+			const result = streamResponseWithUsage(peeked.response, control, timing, {
+				firstChunkTimeoutMs: options?.firstChunkTimeoutMs,
+				idleTimeoutMs: options?.idleTimeoutMs,
+			});
 			return { ...result, upstreamRequestId };
 		}
-		const peeked = await peekResponseFirstEvent(
-			response,
-			options?.firstEventTimeoutMs ?? 0,
-			`protocol=openai-responses providerId=${route.providerId}`,
-		);
-		if (peeked.timedOut) {
-			return {
-				response: peeked.response,
-				usagePromise: Promise.resolve(EMPTY_USAGE_LOCAL),
-				upstreamRequestId,
-			};
-		}
-		const result = streamResponseWithUsage(peeked.response, requestSignal, timing, {
-			firstChunkTimeoutMs: options?.firstChunkTimeoutMs,
-			idleTimeoutMs: options?.idleTimeoutMs,
-		});
-		return { ...result, upstreamRequestId };
-	}
 
-	return {
-		response,
-		usagePromise: Promise.resolve(EMPTY_USAGE_LOCAL),
-		upstreamRequestId,
-	};
+		return {
+			response,
+			usagePromise: Promise.resolve(EMPTY_USAGE_LOCAL),
+			upstreamRequestId,
+		};
+	});
 }

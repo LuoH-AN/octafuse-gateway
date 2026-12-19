@@ -16,12 +16,13 @@ import { providerAccountIdentity, providerKindDisplayLabel, routeProviderAccount
 import { useLocale, useTranslations } from 'next-intl';
 import { InfoHintPopover } from '@/components/InfoHintPopover';
 import { VendorIcon } from '@/components/model-vendor-icon';
-import { StatusSwitchTrack } from '@/components/status-switch-track';
+import { Switch } from '@/components/ui/controls';
 import { UpstreamProtocolBrandIcon } from '@/components/upstream-brand-logo';
-import type { GatewayModel, GatewayProvider } from '@/lib/types';
+import type { RouteModelOption, RouteProviderOption } from '../types';
 import { useStickySummary } from '../sticky-summary-store';
 import type { RouteModelGroup, RequestSurfaceGroup } from '../route-utils';
 import {
+	buildTierStrategyDialog,
 	compareRoutesWithinPriorityLayer,
 	isRouteConfigurationAvailable,
 	protocolBadgeClass,
@@ -34,26 +35,16 @@ import {
 	type RouteFlowDensity,
 	type RouteListRow,
 	type RouteProtocolGroupSection,
+	type RoutePolicyDialogState,
 } from '../types';
 import { FailoverRulesDialog } from './failover-rules-dialog';
 import { ProviderStickyChip } from './provider-sticky-chip';
 import { RouteStickyUsage } from './route-sticky-usage';
 import { RouteTargetPricing } from './route-target-pricing';
 import { useRoutePathDisplay } from '../use-route-path-display';
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
 
 const EMPTY_STICKY_COUNTS = new Map<string, number>();
-
-type OpenStrategyDialog = (
-	modelId: string,
-	modelTitle: string,
-	protocol: string,
-	protocolLabel: string,
-	group: string,
-	poolId?: string | null,
-	poolStrategy?: string | null,
-	requestOperation?: string,
-	extras?: { priority?: number; poolTierStrategies?: string | null }
-) => void;
 
 type OpenProviderStickyDialog = (
 	modelId: string,
@@ -71,8 +62,8 @@ type OpenProviderStickyDialog = (
 
 export type RouteModelFlowProps = {
 	card: RouteModelGroup;
-	meta: GatewayModel | undefined;
-	providerMeta: Map<string, GatewayProvider>;
+	meta: RouteModelOption | undefined;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: RouteFlowDensity;
 	copiedModelId: string | null;
@@ -82,7 +73,7 @@ export type RouteModelFlowProps = {
 	onEdit: (route: RouteListRow, initialTab?: RouteEditorTab) => void;
 	onEditModel: (modelId: string) => void;
 	onToggleStatus: (route: RouteListRow) => void;
-	onOpenStrategyDialog: OpenStrategyDialog;
+	onOpenStrategyDialog: (dialog: RoutePolicyDialogState) => void;
 	onOpenProviderStickyDialog: OpenProviderStickyDialog;
 };
 
@@ -100,7 +91,7 @@ function RouteTarget({
 }: {
 	density: PoolDensity;
 	route: RouteListRow;
-	provider: GatewayProvider | undefined;
+	provider: RouteProviderOption | undefined;
 	stickyBindingCount: number | null;
 	stickyEnabled: boolean;
 	stickyTotal: number | null;
@@ -110,6 +101,7 @@ function RouteTarget({
 	onOpenStickyBindings: () => void;
 }) {
 	const t = useTranslations('routes.flow');
+	const canWrite = useAdminPagePermissions().includes('routes.write');
 	const modelCard = density === 'model-card';
 	const listView = density === 'list';
 	const tKind = useTranslations('providers.kind');
@@ -134,8 +126,9 @@ function RouteTarget({
 				<button
 					key={side}
 					type="button"
+					disabled={!canWrite}
 					onClick={() => onEdit(route, 'request')}
-					className={`rounded border px-1.5 py-0.5 text-xs leading-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${!available ? 'border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200' : side === 'headers' ? 'border-gray-200 bg-gray-50 text-gray-800 hover:bg-gray-100' : 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100'}`}
+					className={`rounded border px-1.5 py-0.5 text-xs leading-4 ui-focus ${!available ? 'border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200' : side === 'headers' ? 'border-gray-200 bg-gray-50 text-gray-800 hover:bg-gray-100' : 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100'}`}
 					title={side === 'headers'
 						? t(params.forceOverrideHeaders ? 'paramsHeadersForceTooltip' : 'paramsHeadersTooltip')
 						: t(params.forceOverrideBody ? 'paramsBodyForceTooltip' : 'paramsBodyTooltip')}
@@ -156,19 +149,17 @@ function RouteTarget({
 
 	const routeStatus = (
 		<div className={`flex flex-col gap-1 text-xs ${listView ? 'route-provider-list-status min-w-0 items-start' : modelCard ? 'shrink-0 items-end' : 'items-start'}`}>
-			<button
-				type="button"
-				role="switch"
-				aria-checked={enabled}
+			<Switch
+				checked={enabled}
+				compact={!listView}
 				aria-label={t('toggleRouteStatus', { model: route.provider_model_name })}
 				onClick={() => onToggleStatus(route)}
-				disabled={togglingId === route.id}
-				className={`route-provider-status-toggle inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded px-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 disabled:cursor-wait disabled:opacity-50 ${enabled ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-600 hover:bg-slate-200/70'}`}
+				disabled={!canWrite || togglingId === route.id}
+				className={`route-provider-status-toggle whitespace-nowrap px-1 text-xs font-medium transition-colors disabled:cursor-wait ${enabled ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-600 hover:bg-slate-200/70'}`}
 				title={availabilityHint}
 			>
-				<StatusSwitchTrack checked={enabled} compact={!listView} />
 				{t(enabled ? 'enabledShort' : 'disabledShort')}
-			</button>
+			</Switch>
 			{providerDisabled ? (
 				<span className="route-provider-status-reason rounded border border-amber-200 bg-amber-50 px-1 text-xs font-medium leading-4 text-amber-800" title={t('availabilityProviderDisabledTooltip')}>
 					{t('providerDisabled')}
@@ -180,8 +171,9 @@ function RouteTarget({
 	const upstreamModel = (
 		<button
 			type="button"
+			disabled={!canWrite}
 			onClick={() => onEdit(route)}
-			className={`block w-full min-w-0 rounded-md text-left font-mono text-xs leading-4 text-slate-500 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${listView ? '[overflow-wrap:anywhere]' : 'mt-3 bg-slate-50 px-2 py-1.5 [overflow-wrap:anywhere] hover:bg-slate-100'}`}
+			className={`block w-full min-w-0 rounded-md text-left font-mono text-xs leading-4 text-slate-500 hover:text-gray-800 ui-focus ${listView ? '[overflow-wrap:anywhere]' : 'mt-3 bg-slate-50 px-2 py-1.5 [overflow-wrap:anywhere] hover:bg-slate-100'}`}
 			title={route.provider_model_name}
 			aria-label={`${t('editRoute')}: ${route.provider_model_name}`}
 		>
@@ -230,13 +222,14 @@ function RouteTarget({
 			<div className={listView ? 'route-provider-list-content' : 'p-3'}>
 				<div className={listView ? 'route-provider-list-summary' : 'contents'}>
 					<div className={`flex min-w-0 items-center ${listView ? 'route-provider-list-identity gap-2' : 'gap-2.5'}`}>
-						<VendorIcon vendor={provider?.vendor_key} iconKey={provider?.icon_key} size="compact" className={available ? '' : 'opacity-60 grayscale'} />
+						<VendorIcon vendor={provider?.vendor_key} iconKey={provider?.icon_key} customSeed={provider?.id} size="compact" className={available ? '' : 'opacity-60 grayscale'} />
 						<div className={listView ? 'min-w-0 flex-1' : 'flex min-w-0 flex-1 items-center gap-2'}>
 
 							<button
 								type="button"
+								disabled={!canWrite}
 								onClick={() => onEdit(route)}
-								className={`group min-w-0 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${listView ? 'block w-full' : 'flex-1'}`}
+								className={`group min-w-0 rounded text-left ui-focus ${listView ? 'block w-full' : 'flex-1'}`}
 								title={t('editRoute')}
 							>
 								<span className="flex items-center gap-1.5">
@@ -277,13 +270,13 @@ function RouteTarget({
 					{density === 'list' && (params.headers || params.body) ? paramsBadges : null}
 				</div>
 			</div>
-			<RouteTargetPricing muted={!available} compact={listView} priceOverride={route.price_override} onEdit={() => onEdit(route, 'pricing')} />
+			<RouteTargetPricing muted={!available} compact={listView} priceOverride={route.price_override} onEdit={canWrite ? () => onEdit(route, 'pricing') : undefined} />
 		</div>
 	);
 }
 
 const CONNECTOR_PLUS_BUTTON_CLASS =
-	'inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-500 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-gray-50 hover:text-gray-800 hover:ring-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500';
+	'inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-500 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-gray-50 hover:text-gray-800 hover:ring-gray-300 ui-focus';
 
 export function FlowConnectorAdd({
 	alignTop = false,
@@ -296,11 +289,12 @@ export function FlowConnectorAdd({
 	label: string;
 	onClick: () => void;
 }) {
+	const canWrite = useAdminPagePermissions().includes('routes.write');
 	return (
 		<>
 			<div className={`pointer-events-none absolute right-0 hidden h-5 w-8 -translate-y-1/2 items-center justify-center xl:flex ${alignTop ? 'top-8' : 'top-1/2'}`}>
 				<span className={`absolute inset-x-0 top-1/2 h-px ${railClass}`} aria-hidden />
-				<span className="pointer-events-auto relative z-[1]">
+				{canWrite && <span className="pointer-events-auto relative z-[1]">
 					<button
 						type="button"
 						onClick={onClick}
@@ -310,9 +304,9 @@ export function FlowConnectorAdd({
 					>
 						<PlusIcon className="h-3 w-3" />
 					</button>
-				</span>
+				</span>}
 			</div>
-			<div className="route-flow-connector-stacked flex justify-center pt-1 xl:hidden">
+			{canWrite && <div className="route-flow-connector-stacked flex justify-center pt-1 xl:hidden">
 				<button
 					type="button"
 					onClick={onClick}
@@ -322,14 +316,14 @@ export function FlowConnectorAdd({
 				>
 					<PlusIcon className="h-3 w-3" />
 				</button>
-			</div>
+			</div>}
 		</>
 	);
 }
 
 function stickyTargetsFromSection(
 	section: RouteProtocolGroupSection<RouteListRow>,
-	providerMeta: Map<string, GatewayProvider>,
+	providerMeta: Map<string, RouteProviderOption>,
 	locale: string,
 	customLabel: string,
 ) {
@@ -340,6 +334,7 @@ function stickyTargetsFromSection(
 			id: route.id,
 			providerName: routeProviderAccountLabel(route, provider, locale, customLabel),
 			identity: {
+				providerId: provider?.id ?? route.provider_id,
 				accountName: identity.name,
 				kindLabel: identity.kind,
 				vendorKey: provider?.vendor_key,
@@ -356,7 +351,7 @@ export function openSectionStickyDialog(
 	onOpen: OpenProviderStickyDialog,
 	card: RouteModelGroup,
 	section: RouteProtocolGroupSection<RouteListRow>,
-	providerMeta: Map<string, GatewayProvider>,
+	providerMeta: Map<string, RouteProviderOption>,
 	locale: string,
 	customLabel: string,
 	initialTargetId?: string,
@@ -422,7 +417,7 @@ function RouteGroupDetails({ modelId, routeGroup, copiedModelId, onCopyModelId, 
 				<button
 					type="button"
 					onClick={() => void onCopyModelId(requestedModelId)}
-					className={`shrink-0 rounded p-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${copied ? 'bg-emerald-50 text-emerald-600' : 'text-slate-400 hover:bg-slate-100 hover:text-gray-800'}`}
+					className={`shrink-0 rounded p-0.5 ui-focus ${copied ? 'bg-emerald-50 text-emerald-600' : 'text-slate-400 hover:bg-slate-100 hover:text-gray-800'}`}
 					title={copied ? tCard('copiedModelId') : tCard('copyModelId', { id: requestedModelId })}
 					aria-label={copied ? tCard('copiedModelId') : tCard('copyModelId', { id: requestedModelId })}
 				>
@@ -537,7 +532,7 @@ export function RequestSurfaceNode({
 					onClick={() => void copyPath()}
 					aria-label={copyStatus === 'copied' ? tCommon('copied') : `${tGuide('copyPath')} · ${surfacePath}`}
 					title={copyStatus === 'copied' ? tCommon('copied') : `${tGuide('copyPath')} · ${surfacePath}`}
-					className="route-path-copy inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-700 hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+					className="route-path-copy inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-700 hover:bg-gray-100 hover:text-gray-800 ui-focus"
 				>
 					{copyStatus === 'copied' ? <CheckIcon className="h-3.5 w-3.5" aria-hidden /> : <ClipboardDocumentIcon className="h-3.5 w-3.5" aria-hidden />}
 				</button>
@@ -588,8 +583,8 @@ function PriorityTierPanel({
 	density: PoolDensity;
 	section: RouteProtocolGroupSection<RouteListRow>;
 	card: RouteModelGroup;
-	meta: GatewayModel | undefined;
-	providerMeta: Map<string, GatewayProvider>;
+	meta: RouteModelOption | undefined;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	stickyCountsByTarget: Map<string, number>;
 	stickyTotal: number | null;
@@ -602,6 +597,8 @@ function PriorityTierPanel({
 }) {
 	const t = useTranslations('routes.flow');
 	const tStrategy = useTranslations('routes.strategy');
+	const permissions = useAdminPagePermissions();
+	const canEditPolicy = permissions.includes(section.poolId ? 'routes.write' : 'models.write');
 	const isList = density === 'list';
 	const availableCount = routes.filter(route => isRouteConfigurationAvailable(route, providerMeta.get(route.provider_id))).length;
 	const strategy = resolveEffectiveRouteStrategy({
@@ -638,7 +635,7 @@ function PriorityTierPanel({
 						<span className="text-sm font-semibold tabular-nums">{priority}</span>
 					</span>
 					{layerIndex > 0 ? (
-						<button type="button" onClick={onOpenFailover} title={t('failoverRules')} aria-label={t('failoverRules')} className="inline-flex items-center gap-1 rounded text-xs font-medium text-slate-600 hover:text-gray-800 focus-visible:outline-gray-500">
+						<button type="button" onClick={onOpenFailover} title={t('failoverRules')} aria-label={t('failoverRules')} className="inline-flex items-center gap-1 rounded text-xs font-medium text-slate-600 hover:text-gray-800 ui-focus">
 							<ArrowDownIcon className="route-fallback-direction h-3 w-3" aria-hidden />
 							{layerLabel}
 						</button>
@@ -665,23 +662,13 @@ function PriorityTierPanel({
 					>
 						<button
 							type="button"
+							disabled={!canEditPolicy}
 							onClick={() =>
 								onOpenStrategyDialog(
-									card.model_id,
-									card.title,
-									section.protocol,
-									section.protocolLabel,
-									section.group,
-									section.poolId,
-									section.poolStrategy,
-									section.requestOperation,
-									{
-										priority,
-										poolTierStrategies: section.poolTierStrategies,
-									}
+									buildTierStrategyDialog(card.title, section, priority, meta?.route_policy, globalRouteStrategy)
 								)
 							}
-							className={`inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${isList ? 'text-slate-500 hover:bg-white hover:text-gray-800' : 'text-gray-800 hover:bg-gray-50 hover:text-gray-900'}`}
+							className={`inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-xs font-medium transition ui-focus ${isList ? 'text-slate-500 hover:bg-white hover:text-gray-800' : 'text-gray-800 hover:bg-gray-50 hover:text-gray-900'}`}
 							title={t('tierStrategyEdit', {
 								strategy: displayName,
 								source: sourceLabel,
@@ -722,8 +709,8 @@ function PriorityTierPanel({
 type UpstreamPoolPanelProps = {
 	section: RouteProtocolGroupSection<RouteListRow>;
 	card: RouteModelGroup;
-	meta: GatewayModel | undefined;
-	providerMeta: Map<string, GatewayProvider>;
+	meta: RouteModelOption | undefined;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	density: PoolDensity;
 	togglingId: string | null;

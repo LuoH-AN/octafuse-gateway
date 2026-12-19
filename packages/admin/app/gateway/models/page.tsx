@@ -1,6 +1,8 @@
 'use client';
 
+import { Button } from '@/components/ui/controls';
 import { AdminPageTitle } from '@/components/admin-page-title';
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
 
 /**
  * 模型目录：CRUD、标签、定价字段；数据来自 `/api/admin/models`。
@@ -24,6 +26,8 @@ import { normalizeModelVendorInput } from '@/lib/model-vendor';
 
 function ModelsContent() {
 	const t = useTranslations('models');
+	const permissions = useAdminPagePermissions();
+	const canWrite = permissions.includes('models.write');
 	const tCommon = useTranslations('common');
 	const state = useModelsPageState();
 	const [initialTab, setInitialTab] = useState<'basic' | 'pricing' | 'routes'>(
@@ -43,8 +47,9 @@ function ModelsContent() {
 		);
 	}
 
-	const officialUpdateCount = state.officialReport?.models_with_diff ?? 0;
-	const officialUpdateVendorCount = state.officialReport?.groups.length ?? 0;
+	const officialGroups = state.officialReport?.groups ?? [];
+	const officialUpdateCount = officialGroups.reduce((count, group) => count + group.models.length, 0);
+	const officialUpdateVendorCount = officialGroups.length;
 
 	const createTitle = state.isAllVendors
 		? t('createTitleAll')
@@ -64,18 +69,16 @@ function ModelsContent() {
 						checking={sync.loading || sync.checking}
 						onCheck={() => sync.openSync()}
 					/>
-					<button
-						type="button"
-						disabled={state.importSubmitting}
+					<Button
+						disabled={state.importSubmitting || !canWrite}
 						onClick={state.openImportCatalogModal}
-						className="inline-flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
 					>
 						<ArrowDownTrayIcon className="h-4 w-4" aria-hidden />
 						{tCommon('import')}
-					</button>
-					<button
-						type="button"
+					</Button>
+					<Button
 						title={createTitle}
+						disabled={!canWrite}
 						onClick={() => {
 							setInitialTab('basic');
 							state.handleCreate(
@@ -83,11 +86,11 @@ function ModelsContent() {
 								state.selectedKind === 'all' ? 'llm' : state.selectedKind
 							);
 						}}
-						className="inline-flex h-9 items-center gap-2 rounded-lg admin-primary px-4 text-xs font-medium text-white"
+						tone="primary"
 					>
 						<PlusIcon className="h-4 w-4" aria-hidden />
 						{t('addCard.title')}
-					</button>
+					</Button>
 				</div>
 			</div>
 

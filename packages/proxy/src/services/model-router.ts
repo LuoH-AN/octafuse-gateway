@@ -31,6 +31,8 @@ export interface RouteResult {
 	providerId: string;
 	/** `providers.name` 快照，供 `api_key_request_logs` 等落库 */
 	providerName: string;
+	/** `providers.kind` 快照（空串表示未分类），供 `api_key_request_logs` 落库 */
+	providerKind?: string | null;
 	providerModelName: string;
 	upstreamProtocol: UpstreamProtocol;
 	upstreamOperation: string;
@@ -90,6 +92,7 @@ async function routeRowToResult(repos: GatewayRepositories, route: ModelRouteRow
 		routePoolId: route.route_pool_id ?? null,
 		providerId: provider.id,
 		providerName: provider.name,
+		providerKind: provider.kind ?? '',
 		providerModelName: route.provider_model_name,
 		upstreamProtocol: protocol,
 		upstreamOperation: route.upstream_operation ?? '*',
@@ -115,7 +118,7 @@ export interface SurfaceRouteResolution {
 	routes: RouteResult[];
 }
 
-/** request surface 只接收与显式 adapter 拓扑完全匹配的 target。 */
+/** 先按入口校验已配置的适配器，再展开旧目标的通配 operation。不能仅凭上游模型名选择转换。 */
 export function routeMatchesSurface(
 	route: Pick<RouteResult, 'adapter' | 'upstreamProtocol' | 'upstreamOperation'>,
 	request: { protocol: UpstreamProtocol; operation: string }
@@ -222,15 +225,4 @@ export async function resolveAllRoutes(repos: GatewayRepositories, modelId: stri
  */
 export async function getActiveModelRouteRows(repos: GatewayRepositories, modelId: string): Promise<ModelRouteRow[]> {
 	return repos.modelRouting.getModelRoutesByModelId(modelId);
-}
-
-/**
- * 仅取最高一条路由（单路）。
- * @param repos 网关仓储
- * @param modelId `models.id`
- * @deprecated 请使用 `resolveAllRoutes` + proxy 故障转移。
- */
-export async function resolveModel(repos: GatewayRepositories, modelId: string): Promise<RouteResult | null> {
-	const routes = await resolveAllRoutes(repos, modelId);
-	return routes.length > 0 ? routes[0]! : null;
 }

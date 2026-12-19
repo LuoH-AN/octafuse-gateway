@@ -1,33 +1,37 @@
 'use client';
 
+import { Button } from '@/components/ui/controls';
+import { deferQuery } from '@/lib/defer-query';
 import { AdminPageTitle } from '@/components/admin-page-title';
 
 /**
  * 模型用量分析：时间范围、表格展示、支持 CSV 导出。
  */
-import { Fragment, useState, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { AnalyticsInsights, AnalyticsControls, AnalyticsLoadError } from '@/components/AnalyticsInsights';
 import { analyticsColumnVisible, type AnalyticsView } from '@/lib/analytics-insights';
-import { useAnalyticsProviderKind } from '@/components/AnalyticsProviderKind';
+import { analyticsServiceKind, providerGroupKey, setProviderGroupFilter, useAnalyticsProviderKind, AnalyticsProviderKindText, type AnalyticsProviderOption } from '@/components/AnalyticsProviderKind';
 import { ProviderAccountLines } from '@/components/ProviderAccountLines';
 import { AnalyticsTtftCell } from '@/components/AnalyticsTtftCell';
 import { AnalyticsTokenCount } from '@/components/AnalyticsTokenCount';
 import { AnalyticsTokenDisplayPicker } from '@/components/AnalyticsTokenDisplayPicker';
+import { useAnalyticsDetails } from '@/lib/use-analytics-details';
+import { analyticsLogQuery } from '@/lib/analytics-query';
 import { useAnalyticsRange } from '@/lib/use-analytics-range';
 import { AnalyticsRangeControl } from '@/components/AnalyticsRangeControl';
+import { AnalyticsRefreshControl, useAnalyticsAutoRefresh } from '@/components/AnalyticsRefreshControl';
 import { FinancialAmount } from '@/components/FinancialAmount';
 import { ArrowDownTrayIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { readJson } from '@/lib/api-json';
-import { compareAnalyticsTableRows } from '@/lib/analytics-range';
+import { compareAnalyticsTableRows, type GatewayTimeRangeValue } from '@/lib/analytics-range';
 import { formatGatewayMoneyCode } from '@/lib/format-gateway-currency';
 import { formatLatencyMs } from '@/lib/format-latency';
 import { cacheHitRateClassName, successRateClassName } from '@/lib/analytics-rate-style';
 import type { TokenDisplayMode } from '@/lib/format-token-count';
-import { GATEWAY_TOOLS_PROVIDER_ID } from '@/lib/gateway-tools';
-import { providerAccountIdentity } from '@/lib/provider-kind';
-import type { ApiResponse, GatewayProvider, ModelUsageRow, ProviderUsageRow } from '@/lib/types';
+import { providerAccountIdentity, type ProviderKindLabels } from '@/lib/provider-kind';
+import type { ApiResponse, ModelUsageRow, ProviderUsageRow } from '@/lib/types';
 import { csvRowsToString, downloadCsvFile, filenameTimestamp } from '@/lib/csv';
 import { useBillingCurrency } from '@/lib/use-billing-currency';
 
@@ -38,6 +42,8 @@ function formatMaybeNumber(value: number | null | undefined, digits = 0): string
 	return value == null ? '' : value.toFixed(digits);
 }
 
+const modelKey = (row: ModelUsageRow) => `${row.model_id}\t${row.route_group}`;
+
 export default function ModelUsagePage() {
 	const t = useTranslations('analytics.modelUsage');
 	const tA = useTranslations('analytics');
@@ -47,84 +53,114 @@ export default function ModelUsagePage() {
 	const [rows, setRows] = useState<ModelUsageRow[]>([]);
 	const [search, setSearch] = useState('');
 	const [view, setView] = useState<AnalyticsView>('overview');
-	const [detailError, setDetailError] = useState(false);
 	const [loadError, setLoadError] = useState(false);
 	const [refresh, setRefresh] = useState(0);
-	const queryGeneration = useRef(0);
 	const [isLoading, setIsLoading] = useState(true);
-	const [rangeValue, setRangeValue] = useAnalyticsRange(true);
+	const [rangeValue, setRangeValue, rangeReady] = useAnalyticsRange(true);
 	const [committedQuery, setCommittedQuery] = useState(rangeValue);
 	const [sortKey, setSortKey] = useState<SortKey>('request_count');
 	const [sortDir, setSortDir] = useState<SortDir>('desc');
 	const [tokenDisplayMode, setTokenDisplayMode] = useState<TokenDisplayMode>('compact');
-	const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(() => new Set());
-	const [providerRowsByModel, setProviderRowsByModel] = useState<Record<string, ProviderUsageRow[]>>({});
-	const [providerRowsLoading, setProviderRowsLoading] = useState<Record<string, boolean>>({});
-	const [providerCatalog, setProviderCatalog] = useState<GatewayProvider[]>([]);
+	const { details, toggle, refreshDetails, resetDetails } = useAnalyticsDetails<ModelUsageRow, ProviderUsageRow>({
+		endpoint: 'providers',
+		key: modelKey,
+		setFilter: (params, row) => {
+			params.set('model_id', row.model_id);
+			params.set('route_group', row.route_group);
+		},
+	});
+	const [providerCatalog, setProviderCatalog] = useState<AnalyticsProviderOption[]>([]);
+	const [kindLabelsByKind, setKindLabelsByKind] = useState<Record<string, ProviderKindLabels>>({});
 	const { currency: billingCurrency } = useBillingCurrency();
 
-	useEffect(() => {
-		const controller = new AbortController();
-		queryGeneration.current += 1;
-		const run = async () => {
-			setIsLoading(true);
-			setLoadError(false);
-			setDetailError(false);
-			setRows([]);
+	const abortRef = useRef<AbortController | null>(null);
+
+	const loadRows = useCallback(
+		async (requestedRange: GatewayTimeRangeValue, mode: 'query' | 'refresh'): Promise<boolean> => {
+			abortRef.current?.abort();
+			const controller = new AbortController();
+			abortRef.current = controller;
+			if (mode === 'query') {
+				setIsLoading(true);
+				setLoadError(false);
+				resetDetails();
+				setRows([]);
+			}
 			try {
-				const { start_date, end_date } = rangeValue;
+				const { start_date, end_date } = requestedRange;
 				const params = new URLSearchParams({ start_date, end_date });
 				const response = await fetch(`/api/admin/analytics/models?${params.toString()}`, {
 					signal: controller.signal,
+					cache: 'no-store',
 				});
 				const data = await readJson<ApiResponse<ModelUsageRow[]>>(response);
-				if (controller.signal.aborted) return;
+				if (controller.signal.aborted) return false;
 				if (!response.ok || !data.success) throw new Error(data.message);
-				if (data.success) {
-					setRows(data.data ?? []);
-					setCommittedQuery(rangeValue);
-					setExpandedModelKeys(new Set());
-					setProviderRowsByModel({});
-					setProviderRowsLoading({});
-				}
+				const nextRows = data.data ?? [];
+				setRows(nextRows);
+				setCommittedQuery(requestedRange);
+				setLoadError(false);
+				return mode === 'refresh' ? refreshDetails(nextRows, requestedRange) : true;
 			} catch (e) {
-				if (controller.signal.aborted) return;
+				if (controller.signal.aborted) return false;
 				setLoadError(true);
 				console.error('Fetch model usage error:', e);
+				return false;
 			} finally {
-				if (!controller.signal.aborted) setIsLoading(false);
+				if (!controller.signal.aborted && mode === 'query') setIsLoading(false);
 			}
-		};
-		void run();
+		},
+		[refreshDetails, resetDetails]
+	);
+
+	const onAutoRefresh = useCallback(
+		(requestedRange: GatewayTimeRangeValue) => loadRows(requestedRange, 'refresh'),
+		[loadRows]
+	);
+	const {
+		intervalMs: refreshIntervalMs,
+		paused: refreshPaused,
+		controls: refreshControls,
+		markUpdated,
+	} = useAnalyticsAutoRefresh({ rangeValue, isLoading, onRefresh: onAutoRefresh });
+
+	useEffect(() => {
+		if (!rangeReady) return;
+		void loadRows(rangeValue, 'query').then((ok) => {
+			if (ok) markUpdated();
+		});
 		return () => {
-			controller.abort();
-			queryGeneration.current += 1;
+			abortRef.current?.abort();
 		};
-	}, [rangeValue, refresh]);
+	}, [rangeReady, rangeValue, refresh, loadRows, markUpdated]);
 
 	useEffect(() => {
 		let cancelled = false;
-		(async () => {
+		const cancel = deferQuery(async () => {
 			try {
-				const response = await fetch('/api/admin/providers');
-				const data = await readJson<ApiResponse<GatewayProvider[]>>(response);
-				if (!cancelled && data.success) setProviderCatalog(data.data ?? []);
+				const response = await fetch('/api/admin/analytics/provider-options');
+				const data = await readJson<ApiResponse<AnalyticsProviderOption[]> & { kind_labels_by_kind?: Record<string, ProviderKindLabels> }>(response);
+				if (!cancelled && data.success) {
+					setProviderCatalog(data.data ?? []);
+					setKindLabelsByKind(data.kind_labels_by_kind ?? {});
+				}
 			} catch (e) {
 				console.error('Fetch providers for model usage labels:', e);
 			}
-		})();
+		});
 		return () => {
+			cancel();
 			cancelled = true;
 		};
 	}, []);
 
 	const providerById = useMemo(() => {
-		const map = new Map<string, GatewayProvider>();
+		const map = new Map<string, AnalyticsProviderOption>();
 		for (const provider of providerCatalog) map.set(provider.id, provider);
 		return map;
 	}, [providerCatalog]);
 
-	const providerKind = useAnalyticsProviderKind(providerById);
+	const providerKind = useAnalyticsProviderKind(providerById, kindLabelsByKind);
 
 	/** 统计仍按 provider id。别名优先用账号目录，其次日志快照名，最后 provider id。 */
 	const providerUsageIdentityFor = (row: ProviderUsageRow) => {
@@ -133,13 +169,13 @@ export default function ModelUsagePage() {
 			provider,
 			locale,
 			tKind('custom'),
-			row.provider_name?.trim() || row.provider_id
+			row.service_name != null ? row.service_name || '—' : row.provider_name?.trim() || row.provider_id
 		);
 	};
 
 	const deletedProviderBadge = (providerId: string) => {
 		const id = providerId.trim();
-		if (!id || id === GATEWAY_TOOLS_PROVIDER_ID || providerById.has(id)) return null;
+		if (!id || analyticsServiceKind(id) || providerById.has(id)) return null;
 		return tA('deletedProvider');
 	};
 
@@ -154,47 +190,6 @@ export default function ModelUsagePage() {
 		else {
 			setSortKey(key);
 			setSortDir('desc');
-		}
-	};
-
-	const modelKey = (row: Pick<ModelUsageRow, 'model_id' | 'route_group'>) =>
-		`${row.model_id}\t${row.route_group}`;
-
-	const toggleModelProviders = async (row: ModelUsageRow) => {
-		const key = modelKey(row);
-		const isCurrentlyExpanded = expandedModelKeys.has(key);
-		setExpandedModelKeys((prev) => {
-			const next = new Set(prev);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			return next;
-		});
-		if (isCurrentlyExpanded || providerRowsByModel[key] || providerRowsLoading[key]) return;
-
-		setProviderRowsLoading((prev) => ({ ...prev, [key]: true }));
-		setDetailError(false);
-		const generation = queryGeneration.current;
-		try {
-			const { start_date, end_date } = committedQuery;
-			const params = new URLSearchParams({
-				start_date,
-				end_date,
-				model_id: row.model_id,
-				route_group: row.route_group,
-			});
-			const response = await fetch(`/api/admin/analytics/providers?${params.toString()}`);
-			const data = await readJson<ApiResponse<ProviderUsageRow[]>>(response);
-			if (generation !== queryGeneration.current) return;
-			if (!response.ok || !data.success) throw new Error(data.message);
-			if (data.success) {
-				setProviderRowsByModel((prev) => ({ ...prev, [key]: data.data ?? [] }));
-			}
-		} catch (e) {
-			console.error('Fetch model provider usage error:', e);
-			if (generation === queryGeneration.current) setDetailError(true);
-		} finally {
-			if (generation === queryGeneration.current)
-				setProviderRowsLoading((prev) => ({ ...prev, [key]: false }));
 		}
 	};
 
@@ -292,24 +287,23 @@ export default function ModelUsagePage() {
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
 					<AnalyticsRangeControl value={rangeValue} onChange={setRangeValue} />
-					<button
-						type="button"
+					<AnalyticsRefreshControl
+						controls={refreshControls}
+						intervalMs={refreshIntervalMs}
+						paused={refreshPaused}
+						disabled={isLoading}
+					/>
+					<Button
 						onClick={exportCsv}
 						disabled={isLoading || loadError || sorted.length === 0}
-						className="inline-flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-40"
 					>
 						<ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
 						{tCommon('exportCsv')}
-					</button>
+					</Button>
 				</div>
 			</div>
 
 			{loadError && <AnalyticsLoadError onRetry={() => setRefresh((n) => n + 1)} />}
-			{detailError && (
-				<p role="alert" className="mb-3 text-sm text-red-600">
-					{tA('insights.detailError')}
-				</p>
-			)}
 			{!isLoading && !loadError && (
 				<AnalyticsInsights rows={filteredRows} currency={billingCurrency} scope="models" />
 			)}
@@ -351,21 +345,18 @@ export default function ModelUsagePage() {
 						</thead>
 						<tbody className="bg-white divide-y divide-gray-200">
 							{sorted.map((r) => {
-								const { start_date, end_date } = committedQuery;
-								const logQuery = new URLSearchParams();
+								const logQuery = analyticsLogQuery(committedQuery);
 								logQuery.set('model_id', r.model_id);
 								logQuery.set('route_group', r.route_group);
-								logQuery.set('start_date', start_date);
-								logQuery.set('end_date', end_date);
 								const key = modelKey(r);
-								const isExpanded = expandedModelKeys.has(key);
-								const providerRows = providerRowsByModel[key] ?? [];
-								const isProviderRowsLoading = providerRowsLoading[key] === true;
+								const detail = details.get(key);
+								const isExpanded = detail?.expanded ?? false;
+								const providerRows = detail?.rows ?? [];
 								return (
 									<Fragment key={key}>
 										<tr
 											className={`cursor-pointer hover:bg-gray-50 ${isExpanded ? 'bg-gray-50/40' : ''}`}
-											onClick={() => void toggleModelProviders(r)}
+											onClick={() => void toggle(r, committedQuery)}
 										>
 											<td hidden={!analyticsColumnVisible('model_id', view)} className="px-4 py-3 text-sm">
 												<div className="flex items-center gap-2">
@@ -375,7 +366,7 @@ export default function ModelUsagePage() {
 														aria-expanded={isExpanded}
 														onClick={(event) => {
 															event.stopPropagation();
-															void toggleModelProviders(r);
+															void toggle(r, committedQuery);
 														}}
 														className="rounded p-1 text-gray-500 hover:bg-gray-100"
 													>
@@ -527,7 +518,9 @@ export default function ModelUsagePage() {
 													}
 													className="border-l-4 border-gray-300 px-5 py-4"
 												>
-													{isProviderRowsLoading ? (
+													{detail?.status === 'error' ? (
+														<div role="alert" className="py-4 text-sm text-red-600">{tA('insights.detailError')}</div>
+													) : detail?.status === 'loading' ? (
 														<div className="py-4 text-sm text-gray-500">{tA('loadingProviderUsage')}</div>
 													) : providerRows.length === 0 ? (
 														<div className="py-4 text-sm text-gray-500">{tA('noProviderUsageForModel')}</div>
@@ -586,15 +579,15 @@ export default function ModelUsagePage() {
 																<tbody className="divide-y divide-gray-100">
 																	{providerRows.map((providerRow) => {
 																		const providerLogQuery = new URLSearchParams(logQuery);
-																		providerLogQuery.set('provider_id', providerRow.provider_id);
+																		setProviderGroupFilter(providerLogQuery, providerRow);
 																		const identity = providerUsageIdentityFor(providerRow);
 																		return (
 																			<tr
-																				key={`${key}\t${providerRow.provider_id}`}
+																				key={`${key}\t${providerGroupKey(providerRow)}`}
 																				className="hover:bg-gray-50"
 																			>
 																				<td className="px-3 py-2 text-sm whitespace-nowrap text-gray-600">
-																					{providerKind(providerRow.provider_id).label}
+																					<AnalyticsProviderKindText label={providerKind(providerRow.provider_id, providerRow.provider_kind).label} />
 																				</td>
 																				<td className="px-3 py-2 text-sm">
 																					<Link

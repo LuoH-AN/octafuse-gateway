@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fork
+
+- **上游同步**：合入上游 v2.24.0 及后续提交（`c4be381c`）；Anthropic 流式首帧用量合并与四包单测自动发现改用上游官方实现，继续保留 fork 的文本协议转换（含 Responses 接入 Gemini / Anthropic）与 Responses 兼容修补。
+
 - **Responses 接入 Anthropic Messages**：`openai-responses-to-anthropic` 路由将 `/v1/responses` 转成上游 Messages 请求，并以 Responses JSON 或 SSE 回传文本和函数工具调用，支持带完整历史的工具续轮。
 
 - **Codex 工具兼容**：Responses 到 Gemini 的路由支持命名空间里的函数工具，JSON、SSE 和工具结果续轮均保留函数所属的命名空间。
@@ -10,17 +14,114 @@
 
 - **Gemini 流式转换**：跳过 Gemini 上游发送的空内容块，避免转换为 OpenAI Chat 或 Anthropic Messages 时提前中断。
 
-- **上游同步**：合入上游 v2.21.0（`284f608d`），保留 fork 的文本协议转换与 Responses 兼容修补。
-
 - **工具续轮签名修复**：Anthropic 格式的转换响应通过 `tool_use.extra_content.google.thought_signature` 保留 Google 函数调用签名，回传到 OpenAI 兼容或 Gemini 上游时恢复签名，修复首轮成功、工具结果续轮返回 400 的问题；JSON 与 SSE 均支持，原生 Anthropic 出站请求继续过滤外来签名。
 
 - **文本互转真实冒烟**：新增 `test:gateway:text-conversion-live`，复用当前转换与上游驱动，检查六个方向的 JSON、SSE、函数调用及结果续轮，并生成用量报告；可用已部署 Worker 或供应商作真实上游，缺少配置和失败均以非零状态退出。
 
-- **三类文本 API 互转**：新增 OpenAI Chat、Anthropic Messages、Gemini 的六个方向转换适配器，覆盖 JSON、SSE、系统提示、函数工具与结果回传、图片及常用生成参数；同一请求入口可混合透传和转换目标并故障转移。计费继续读取实际上游用量，修复 Anthropic 流式初始输入／缓存用量被输出增量覆盖的问题；转换日志脱敏，后台调试台、快速测试、参数预览及四种语言说明同步支持。Responses 仍为独立透传，无法映射的专属工具或媒体返回明确错误。
+- **三类文本 API 互转**：新增 OpenAI Chat、Anthropic Messages、Gemini 的六个方向转换适配器，覆盖 JSON、SSE、系统提示、函数工具与结果回传、图片及常用生成参数；同一请求入口可混合透传和转换目标并故障转移。计费继续读取实际上游用量；转换日志脱敏，后台调试台、快速测试、参数预览及四种语言说明同步支持。无法映射的专属工具或媒体返回明确错误。
 
 - **Responses 搜索工具兼容**：上游明确拒绝可选的 `web_search` / `web_search_preview` 时，保留函数工具及其调用约束并关闭内置搜索重试一次，JSON 与流式响应均通过 `X-Octafuse-Disabled-Tools` 和 `Warning` 响应头说明降级；明确指定搜索或没有函数工具可满足强制调用要求的请求继续返回能力错误。此类工具能力错误不再触发用户与模型级熔断，修正后的请求可以立即重试。
 
 - **Responses 工具续轮兼容**：请求、JSON 响应和 SSE 输出中的推理项缺失或为 `null` 的 `summary` 自动补为空数组，已有摘要、加密推理和工具信息保持不变。
+
+### Proxy
+
+- **优化 `GET /v1/models` 与 `GET /catalog/models` 冷启动查库与计算开销**（[#384](https://github.com/OctaFuse/octafuse-gateway/issues/384)）：
+  - `maintenanceGuard` 对除 `/health` 外的免检只读路径跳过 `MAINTENANCE_MODE` 查询；
+  - 新增公开模型列表专用精简快照查询 `loadPublicModelListSnapshot`（不再复用 Admin 4 表 JOIN 与 `custom_params`），在 D1 侧通过单次 `batch` 一次往返拉取模型、标签、活跃路由、surfaces 与 3 项系统配置；
+  - 按时区缓存 `Intl.DateTimeFormat` 实例，消除折扣窗口重复匹配及未配置供应商倍率时的冗余解析。
+
+### Migrations
+
+- 新增 `0042_model_routes_status_index.sql`（D1 / Postgres / MySQL 一致）：为 `model_routes` 增加 `(status, model_id, priority DESC)` 索引以加速活跃路由全量检索。
+
+## 2.24.0
+
+### Minor Changes
+
+- [#382](https://github.com/OctaFuse/octafuse-gateway/pull/382) [`6768b1b`](https://github.com/OctaFuse/octafuse-gateway/commit/6768b1b318c95a2b9d21e4131ee304eb31c83d4f) Thanks [@dyc87112](https://github.com/dyc87112)! - OctaFuse Gateway v2.24.0 修复了长时间输出、并发传输和意外中断时的流式用量漏记问题，并改进了管理后台的仪表盘和路由编辑体验。
+
+  ### Proxy
+
+  - **长流记账**。有效的 SSE 内容会延长用量等待时间，持续输出的请求不再因超过原定时限而提前按零用量结算。若流停滞并触发记账超时，网关会保留已解析的用量。
+  - **Anthropic Messages 用量**。网关保存首帧上报的输入和缓存 Token，后续按字段更新累计值。即使流中断或后续事件省略这些字段，已收到的用量仍可参与结算。
+  - **并发文本解码**。每条流独立解码 UTF-8，避免字符跨数据块时出现乱码或漏记 Token。
+  - **SSE 解析**。Chat、Responses、Messages 和 Gemini 均支持 `data:` 后省略空格，以及一个 JSON 对象分布在多行 `data:` 中的事件，减少用量漏记和响应未结束的误报。
+
+  ### Admin
+
+  - **仪表盘**。页头展示最近 60 秒的 RPM 和 TPM。核心指标标明对比时段和更新时间，成功率变化以百分点（pp）显示，可查看两期数值。
+  - **用量与最近请求**。「Token 汇总」集中显示总量及输入、输出、缓存明细。近期请求和近期错误各显示最新 7 条，窄屏下金额保持单行显示。
+  - **表单操作**。统一常用控件的尺寸、对齐和焦点样式。路由和请求日志中的树形多选支持按 Esc 返回触发按钮。
+  - **路由编辑**。在供应商模型候选列表按 Esc 时保留编辑草稿。按 ↑ 重新打开长列表时，末项会滚动到可视区域并高亮。深色模式下的模型 ID 和搜索文字也更易辨认。
+
+  ### 升级说明
+
+  - 从 v2.23.0 升级无需新增数据库迁移，无需修改 API 调用或配置。
+  - `USAGE_SAFETY_TIMEOUT_MS` 仍默认为 10 分钟。有效 SSE 内容可为记账续期，纯心跳不会续期。
+  - 先前可能漏记的用量现在会参与结算。升级后建议抽查长流和中断请求的 Token 明细与扣费，尤其是标记为 `incomplete` 的请求。
+  - 将 proxy、admin、migrate 镜像统一更新至 `v2.24.0`，滚动重启 proxy 和 admin。
+
+## 2.23.0
+
+### Minor Changes
+
+- [#363](https://github.com/OctaFuse/octafuse-gateway/pull/363) [`5a1764e`](https://github.com/OctaFuse/octafuse-gateway/commit/5a1764e15b19f49c49889b8a0d63ded580efd788) Thanks [@dyc87112](https://github.com/dyc87112)! - OctaFuse Gateway v2.23.0 统一重构了代理异常分类、故障转移、双层熔断与告警热配置，将上游超时与客户端取消（499）计费策略收口至管理后台热加载，统一 MiniMax 生图协议并新增 Nano Banana 3、Seedream 5.5、xAI Grok Imagine 等多模态适配，优化了管理后台请求去重与目录集成，并将运行时与三镜像升级至 Node.js 24。本版包含 1 条幂等数据迁移 0041，仅影响存在旧版 MiniMax 生图路由的环境。
+
+  ### Proxy
+
+  - **统一异常分类、故障转移与双层熔断热配置**：重构上游异常分类器（按 HTTP 状态码分桶优先 + 结构化码/模式匹配，防止 Gemini `429 RESOURCE_EXHAUSTED` 常规限流误判为额度耗尽）；风控响应跨 `400/403/422/451` 与 MiniMax `1027` 统一归一为 `400`（`upstream.content_filter`）；供应商鉴权/欠费故障（`401/402/403`）在故障转移耗尽后按入口协议输出脱敏 `503` JSON（`upstream.provider_unavailable`），真实原因仅记入请求日志与 P1 告警；补齐火山方舟/阿里云百炼/智谱等上下文超限模式，流式异常中断补写协议原生错误帧并增加全局 `500` JSON 兜底（`gateway.internal_error`）；通过 `system_config.CIRCUIT_BREAKER_POLICY` 与 `ALERT_WEBHOOK_POLICY`（30s 缓存热加载）支持 11 类异常独立配置故障转移开关、`max_switches`、`provider` / `user_model` 双层熔断、运行时一键重置与告警去重，并将熔断计数与故障转移开关解耦。
+  - **上游超时统一热配置与客户端取消（499）策略**：将 LLM 流式三段超时（响应头 / 首包 / 空闲，原 `stream_first_event_timeout_ms` 合并入首包等待）与多模态/非 LLM 超时统一收口至 `system_config.UPSTREAM_TIMEOUT_POLICY`（30s 缓存热加载，优先级高于环境变量）；新增非 LLM 兜底环境变量 `IMAGE_TIMEOUT_MS`（默认 10 分钟）、`ASR_TIMEOUT_MS`（默认 2 分钟）、`TTS_TIMEOUT_MS`（默认 2 分钟）、`EMBEDDING_TIMEOUT_MS`（默认 60 秒），向量与语音合成现在超时返回 `504`、客户端取消返回 `499`；流式等待响应头超时统一返回 `504`（连接失败仍为 `502`）；支持按需配置文本流首个有效 SSE 事件前的客户端取消（499）行为（默认继续读取用量，可选立即取消且不计费，断开后等待上限默认 90 秒，取消本身不触发故障转移、熔断或告警）。
+  - **长跑稳定性与错误响应保护**：修复上游错误响应体返回缓慢或过大时阻塞故障转移与客户端取消的问题；清除用量正常返回后的 LLM 用量兜底定时器（`usageSafetyTimeoutMs`）；修复熔断状态容量淘汰逻辑（改为按无生效冷却且闲置超 1 小时清理）且冷却计算不再计入已热关闭的规则。
+  - **多模态生图与实时语音扩展**：统一 MiniMax 生图至 `minimax` 协议，新增 `POST /minimax/v1/images/generations` 与 `POST /minimax/v1/images/edits` 原生透传及 `minimax-image-generation` / `minimax-image-edit` OpenAI 兼容适配器（支持 MiniMax H3 Image / Highspeed、最多 16 张参考图与 100MB 上传、32,000 字符 prompt），旧版 `image-01*` 迁至 `images.generations.legacy`（`POST /minimax/v1/image_generation`）；新增 Gemini Nano Banana 3（8K 分辨率/预检、SVG 输出）、Doubao Seedream 5.5（透明底、1K 模板与图层字段）及 xAI Grok Imagine 适配；统一 `extra_body` JSON 展开，补齐 OpenAI Images 原生透传参数并将 `prompt` 上限放宽至 32,000 字符；ElevenLabs `scribe_v3_live` 改为走实时语音转写，不再命中文件转写 `scribe_*` 规则。
+  - **公开模型列表币种与 CORS 预检兼容**：`GET /v1/models` 顶层新增返回当前 `billing_currency`；代理 CORS 预检改为按请求自动放行客户端声明的 `Access-Control-Request-Headers`，兼容浏览器跨域调用 Anthropic（`anthropic-version`、`anthropic-beta`、`x-api-key`）、Gemini（`x-goog-api-key`）及路由自定义透传头。
+
+  ### Admin
+
+  - **系统配置重组与策略可视化**：`/gateway/config` 重组为「基础与计费 / 路由与超时 / 异常策略 / 错误告警 / 维护模式」5 个一级标签；「异常策略」提供 4 套场景预设、11 类异常分组配置表（故障转移开关、最多切换次数、按需展开的冷却阶梯与作用域）及客户端取消（499）策略与顶部「立即重置内存熔断态 / 保存」固定操作区；「路由与超时」新增「上游超时配置」热配置卡片；「错误告警」支持 P1/P2/P3 分级与去重窗口；全局路由策略、计费币种与倍率改为页内直选。
+  - **路由候选目录统一与新选项接口**：路由编辑弹窗的「供应商模型名称」候选改为由官网 `provider-models` 目录统一提供，按上游操作过滤并将匹配当前模型的条目置顶标注「推荐」（自定义或无清单供应商退化为纯手工输入），移除运行期直连上游 `/v1/models` 探测接口并新增 `/api/admin/routes/options` 接口；同步优化下拉高度与滚动条防抖动。
+  - **请求去重、筛选同步与分析页刷新修复**：避免 React 严格模式首次加载重复查询，用户详情、MCP 服务与管理账号按需加载标签页，共享业务时区、计费币种与维护模式查询；供应商、模型、路由、请求日志和审计日志在浏览器内同步筛选参数，减少额外服务端组件请求；旧版调用记录、维护模式和员工管理链接改为 307 直跳；仪表盘与各分析页等待时间范围和业务时区就绪后仅查一次，下钻至请求日志时统一沿用当前统计起止时间；修复模型/供应商/用户用量页刷新后已展开明细误显无数据的问题；修正厂商字典中 Meta 的显示名并修复本地 `127.0.0.1` Next.js 开发热更新连接问题。
+
+  ### 部署与文档
+
+  - **运行时升级至 Node.js 24**：本地开发、CI 与代理服务、管理后台、数据库迁移三镜像统一升级至 Node.js 24（Alpine 3.23）。
+  - **部署链路精简与文档完善**：Cloudflare 初始化完成后引导管理员在「系统 → 集成密钥」按需创建独立密钥，移除 `--show-master-key` 与旧启动脚本；移除 Zeabur 部署文档、示例环境变量与迁移脚本；新增 [Proxy 异常处理、熔断与告警策略矩阵](https://github.com/OctaFuse/octafuse-gateway/blob/main/docs/developers/architecture/error-handling-matrix.md) 及流式计费/客户端取消文档，补充迁移 `0041` 运维说明并翻新多语言 README。
+
+  ### 升级说明
+
+  - **数据库迁移**：新增幂等数据迁移 **0041**（`packages/core/migrations-{d1,postgres,mysql}/0041_minimax_image_legacy_operation.sql`），将旧版 MiniMax `image-01*` 路由与入口迁至 `images.generations.legacy` 并统一未发布的 MiniMax H3 适配器名；未使用 MiniMax 生图路由的环境更新 0 行，存在存量 `image-01*` 路由时须在维护窗口内先执行 `0041` 再滚动升级同版本 Proxy / Admin。详见 [0041 迁移说明](https://github.com/OctaFuse/octafuse-gateway/blob/main/docs/operators/migrations/0041-minimax-image-legacy-operation.md)。
+  - **运行时与配置变更**：源码部署或本地开发须先切换至 **Node.js 24.x** 再执行 `npm ci`；上游超时与异常/告警策略优先从 `system_config` 热加载，原有超时环境变量继续作为向后兜底，已合并的 `STREAM_FIRST_EVENT_TIMEOUT_*` 字段会被自动忽略；移除 Zeabur 部署支持与 `--show-master-key` 选项。
+  - **兼容性影响**：向量（Embedding）与语音合成（TTS）原无上游超时，升级后超时将返回 `504`（默认 60 秒 / 2 分钟），长音频识别如需更久可在「系统配置 → 路由与超时」或 `ASR_TIMEOUT_MS` 调大；流式等待响应头超时由 `502` 改为 `504`；供应商鉴权/欠费故障在故障转移耗尽后改为返回协议原生脱敏 `503`（`upstream.provider_unavailable`）。
+  - **建议操作**：备份数据库并执行 `0041`，随后将 `proxy` / `admin` / `migrate` 三镜像更新至 `v2.23.0` 后滚动重启；升级后抽查系统配置 5 个标签页、路由模型候选下拉、分析页刷新下钻与 `GET /v1/models` 响应。
+
+## 2.22.0
+
+### Minor Changes
+
+- [#336](https://github.com/OctaFuse/octafuse-gateway/pull/336) [`211b309`](https://github.com/OctaFuse/octafuse-gateway/commit/211b309795180d524a1560b848f7f243708c122e) Thanks [@dyc87112](https://github.com/dyc87112)! - OctaFuse Gateway v2.22.0 为管理后台带来完整的角色与账号权限体系（RBAC），将请求日志与用量/可靠性分析查询彻底解耦业务表关联，并统一从官网加载模型与供应商导入目录、支持自动汇率换算与停用供应商快速测试，同时为自定义供应商引入可识别的几何图标与分析页定时刷新能力。本版有两条必须先于服务执行的新增迁移 0039 和 0040，分别用于 RBAC 表结构与请求日志 `provider_kind` 快照。
+
+  ### Proxy
+
+  - **请求日志记录供应商类型快照**：代理侧写入 `api_key_request_logs` 时同步落库 `provider_kind`（覆盖对话、图像、音频及实时语音等请求入口），删除供应商后历史日志与报表仍保留类型快照。
+
+  ### Admin
+
+  - **角色与账号权限体系（RBAC）**：管理后台新增「角色与账号」与「权限审计」模块，内置拥有全部后台权限的 `administrator` 角色，环境账号作为唯一超级管理员；权限矩阵按侧栏分组对齐并收拢为只读 / 读写两档，支持分段按钮、分组快捷操作与「仅看已授权」筛选，支持按权限子集约束自由创建分层子管理员角色。
+  - **独立敏感明文权限与维护收口**：供应商（`providers.secrets.read`）、REST 服务（`rest.secrets.read`）、MCP 服务（`mcp.secrets.read`）与系统配置（`config.secrets.read`）各自独立控制敏感凭据明文查看，依赖所属模块读权限；业务 API Key 与集成密钥分别随 `user_keys.read`、`admin_keys.read` 返回明文；系统维护功能收口至「系统配置」并复用 `config.read` / `config.write`；调试台与模拟器改用 `routes.write`，导入目录改用 `providers.read` / `models.read`。
+  - **日志与分析查询解耦及刷新控件**：D1 / Postgres / MySQL 三端请求日志与分析查询移除对 `providers`、`models`、`users`、`api_keys` 等表的跨表 SQL `JOIN`，改为应用层批量补全并支持按已删供应商的类型快照筛选；模型用量、供应商用量、用户用量和可靠性 4 个分析页新增手动与自动刷新控件（关闭 / 10s / 30s / 1m / 5m），同时修正 REST 与 MCP 服务报表归类并优化可靠性页表格排版与审计日志变更可视化。
+  - **官网目录统一加载与汇率换算**：移除仓内模型与供应商导入模板副本，统一从官网目录加载（不覆盖已导入模型），官网目录新增 `minimax-m4` 模板并补齐腾讯云 TokenHub、百炼、月之暗面 / Kimi Code、小米 Token Plan、阶跃星辰等区域供应商的模型发现地址；模型导入与同步支持按 `system_config.USD_TO_CNY_RATE`（默认 `7`）自动换算缺失的 USD / CNY 刊例价并校验非法价格。
+  - **供应商、路由测试与自定义图标**：路由「快速测试」与调试台支持直连测试停用中的供应商（线上代理仍严格隔离）；自定义（及未分类）供应商基于 ID 确定性生成高区分度对称几何徽标，新建或复制时支持实时预览与随机切换，保存后在供应商卡片、路由拓扑与粘性会话标识间保持一致；同步优化供应商卡片、模型卡片、MCP 工具列表及导入弹窗交互。
+
+  ### 文档与维护
+
+  - **部署与迁移文档**：更新 Cloudflare 首次部署指南，补充 Workers Free 部署步骤与管理后台包体积排查方法；补充迁移 `0039` 与 `0040` 的运维说明，D1 → Postgres 数据迁移脚本同步补齐 RBAC 相关表登记。
+
+  ### 升级说明
+
+  - **数据库迁移**：必须按顺序应用 **0039**（管理后台 RBAC 表结构、`admin_sessions.admin_user_id` 列及存量集成密钥旧权限名改写）与 **0040**（`api_key_request_logs.provider_kind` 可空列，D1 同步创建创建时间表达式索引），先于同版本 Proxy 与 Admin 执行；D1、Postgres、MySQL 均有对应脚本。详见 [0039 迁移说明](docs/operators/migrations/0039-admin-rbac.md) 与 [0040 迁移说明](docs/operators/migrations/0040-request-log-provider-kind.md)。
+  - **配置变更**：无新增必填环境变量；目录汇率换算复用 `system_config.USD_TO_CNY_RATE`（默认值 `7`）。
+  - **兼容性**：既有管理后台会话（`admin_user_id IS NULL`）升级后继续有效，仍按环境账号校验；存量集成密钥中的 `oauth.*`、`maintenance.*`、`analytics.read` 会在 `0039` 迁移时自动改写为新权限码，`playground.execute` 不再生效，需要时请改授 `routes.write`。
+  - **建议操作**：先在维护窗口备份并依次执行 `0039`、`0040`，再将 `proxy` / `admin` / `migrate` 三镜像更新至 `v2.22.0` 后滚动重启；升级后抽查环境超管登录、角色权限矩阵、请求日志/分析页筛选与供应商导入目录。
 
 ## 2.21.0
 
@@ -37,6 +138,11 @@
 
   ### Admin
 
+  - **权限管理界面** 侧栏将管理账号、角色管理和权限审计独立归入「权限」，「员工账号」更名为「管理账号」。优化角色、启停状态、版本和审计结果展示；管理账号与角色列表支持按启用状态筛选，以及每页 15 或 30 条的分页查询。
+  - **员工与角色管理** 仅环境超级管理员可以为员工授予或移除具备权限管理资格的角色。员工不可给自己换角。角色仍绑定员工时会提示先解绑，分配角色时预选当前角色。管理后台启动保留存量员工绑定；角色丢失时不自动改绑，权限解析为空。角色编辑器校验特殊权限依赖，员工表单补充字段说明。员工或其角色停用时，登录返回通用凭据错误 `401`。
+  - **角色编辑器** 按功能模块用下拉框配置许可。明文读取、OAuth 同意等独立许可在所属模块内单独选择。敏感配置权限旁的问号会显示所覆盖的配置和凭据字段。
+  - **角色与权限审计** 角色编辑器明确显示特殊权限所需的最低基础权限。权限审计支持一键复制操作者 ID 和角色 ID。
+  - **员工账号与后台权限** 增加员工登录、角色分配和权限审计，管理 API 统一按主体及功能许可校验。升级需执行 `0039` 增量数据库迁移，既有会话保留并按当前账号状态和许可校验。旧后台操作者由独立超管建立具名管理员账号。既有集成密钥按使用范围核对新增许可。读取已有业务 API 密钥明文改用 `GET /api/admin/keys/:id/secret`，需要 `user_keys.read` 和 `user_keys.secrets.read`。管理员可在后台创建员工、分配角色和重置密码，通过角色编辑器管理许可，并在权限审计页筛选授权变更。
   - **供应商模型候选**：路由编辑器点击“供应商模型名称”时，按所选供应商加载上游模型列表；已选供应商再次点击也可打开候选。下拉框内可按模型 ID 或展示名搜索本次取回、符合当前路由操作的全部候选；搜索文字不写入路由，长列表使用虚拟滚动。仍可直接输入任意 ID，或在请求失败后手工重试；无可用列表接口或缺少密钥时保持手工输入。刷新结果不落库，出站请求限定官方主机并限制响应大小、分页及耗时，服务端最多返回 1000 条候选。候选只辅助填写，不代表账号有调用权限。
   - **供应商和模型导入目录**：导入弹窗默认从官网目录加载，完整目录在缓存刷新后可见更新。模型导入新增「模型厂商」筛选，可与功能分类、搜索和生命周期筛选组合使用，每次按厂商查询都会请求该厂商的目录接口。供应商导入改用模板英文名作为稳定键，避免远端目录顺序变化导致误导入；携带旧下标的请求返回 `409`，重新加载目录后再选择即可。
   - **管理后台登录失败锁定**：同一来源或全局管理员账户在 30 分钟内连续 5 次登录失败后，新登录请求冷却 30 分钟；锁定响应提供剩余时间，登录页显示倒计时。计数只保存在管理后台进程内，进程重启后清空；现有会话、管理 API Key 和代理服务不受影响。

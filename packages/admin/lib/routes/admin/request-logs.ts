@@ -8,11 +8,35 @@ import {
 	getRequestLogSummaryService,
 	listAdminGlobalRequestLogsService,
 } from '@/lib/services/admin/dashboard-service';
+import { listProviderKindLabelsByKindService, listProvidersService } from '@/lib/services/admin/providers-service';
 import { handleAdminRouteError } from './error-response';
 import { normalizeApiTimeFields } from '@octafuse/core/lib/time-format';
 export const adminRequestLogsRoutes = new Hono<AdminEnv>();
 
 adminRequestLogsRoutes.use('*', requireAdminPrincipal);
+
+adminRequestLogsRoutes.get('/filter-options', async (c) => {
+	try {
+		const repos = c.get('repositories');
+		const [models, providers, kind_labels_by_kind, routes, mcp] = await Promise.all([
+			repos.models.listModelsWithRouteCounts(),
+			listProvidersService(repos, c.env),
+			listProviderKindLabelsByKindService(c.env),
+			repos.routes.listModelRoutesWithJoins({}),
+			repos.mcpServers.listServers(),
+		]);
+		const groups = [...new Set(routes.map(({ route_group }) => route_group))];
+		return c.json({ success: true, data: {
+			models: models.map(({ id, display_name }) => ({ id, name: display_name || id })),
+			providers: providers.map(({ id, name, kind, kind_labels }) => ({ id, name, kind, kind_labels })),
+			kind_labels_by_kind,
+			routeGroups: groups.map((id) => ({ id, name: id })),
+			mcp: mcp.map(({ slug, name }) => ({ id: slug, name })),
+		} });
+	} catch (error) {
+		return handleAdminRouteError(c, error, 'Failed to load request log filters');
+	}
+});
 
 /**
  * 精确汇总：按维度聚合区间内的请求条数、Token 与各项金额（门户对账、成本监控等核对场景，不必分页拉明细）。
@@ -61,6 +85,7 @@ adminRequestLogsRoutes.get('/', async (c) => {
 			user_email: c.req.query('user_email') ?? undefined,
 			model_id: c.req.query('model_id') ?? undefined,
 			provider_id: c.req.query('provider_id') ?? undefined,
+			service_name: c.req.query('service_name'),
 			provider_ids: c.req.query('provider_ids') ?? undefined,
 			provider_kinds: c.req.query('provider_kinds') ?? undefined,
 			model_ids: c.req.query('model_ids') ?? undefined,

@@ -3,7 +3,7 @@
 import { ModelVendorIcon } from '@/components/model-vendor-icon';
 import { getModelVendorLabel } from '@/lib/model-vendor';
 import { useTranslations } from 'next-intl';
-import type { GatewayModel, GatewayProvider } from '@/lib/types';
+import type { RouteModelOption, RoutePolicyDialogState, RouteProviderOption } from '../types';
 import type { RouteFlowDensity, RouteListRow } from '../types';
 import type { RouteModelGroup } from '../route-utils';
 import type { RouteModelLayout } from '../use-route-display-preferences';
@@ -14,8 +14,8 @@ type Props = {
 	cards: RouteModelGroup[];
 	showHeader: boolean;
 	vendorGroupIdx: number;
-	modelMeta: Map<string, GatewayModel>;
-	providerMeta: Map<string, GatewayProvider>;
+	modelMeta: Map<string, RouteModelOption>;
+	providerMeta: Map<string, RouteProviderOption>;
 	globalRouteStrategy: string | null;
 	modelLayout: RouteModelLayout;
 	density: RouteFlowDensity;
@@ -26,17 +26,7 @@ type Props = {
 	onEdit: (route: RouteListRow) => void;
 	onEditModel: (modelId: string) => void;
 	onToggleStatus: (route: RouteListRow) => void;
-	onOpenStrategyDialog: (
-		modelId: string,
-		modelTitle: string,
-		protocol: string,
-		protocolLabel: string,
-		group: string,
-		poolId?: string | null,
-		poolStrategy?: string | null,
-		requestOperation?: string,
-		extras?: { priority?: number; poolTierStrategies?: string | null }
-	) => void;
+	onOpenStrategyDialog: (dialog: RoutePolicyDialogState) => void;
 	onOpenProviderStickyDialog: (
 		modelId: string,
 		modelTitle: string,

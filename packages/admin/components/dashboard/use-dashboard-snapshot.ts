@@ -1,5 +1,7 @@
 'use client';
 
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
+import { ANALYTICS_READ_PERMISSIONS } from '@/lib/admin-principal';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { GatewayTimeRangeValue } from '@/lib/analytics-range';
 import { readApiJson } from '@/lib/api-json';
@@ -10,7 +12,14 @@ import { dashboardRefreshRange, dashboardStatsQuery, shareDashboardRows } from '
 
 type Snapshot = { data: DashboardStats; range: GatewayTimeRangeValue; scope: string; previous: DashboardStats | null; updatedAt: number };
 
-export function useDashboardSnapshot(range: GatewayTimeRangeValue, timeZone: string, paused: boolean) {
+export function useDashboardSnapshot(
+	range: GatewayTimeRangeValue,
+	timeZone: string,
+	{ ready, paused }: { ready: boolean; paused: boolean }
+) {
+	const permissions = useAdminPagePermissions();
+	const hasAnalytics = ANALYTICS_READ_PERMISSIONS.some((permission) => permissions.includes(permission));
+	const scopeIncludesLogs = permissions.includes('logs.read');
 	const { preset, start_date, end_date } = range;
 	const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -24,10 +33,10 @@ export function useDashboardSnapshot(range: GatewayTimeRangeValue, timeZone: str
 		abortRef.current = controller;
 		if (source === 'query') { setLoading(true); setLoadError(false); }
 		const selected = { preset, start_date, end_date };
-		const scope = JSON.stringify(selected);
+		const scope = JSON.stringify([selected, hasAnalytics, scopeIncludesLogs]);
 		const requestedRange = dashboardRefreshRange(selected, timeZone);
 		try {
-			const response = await fetch(`/api/admin/stats?${dashboardStatsQuery(requestedRange)}`, { signal: controller.signal, cache: 'no-store' });
+			const response = await fetch(`/api/admin/${hasAnalytics ? 'stats' : 'dashboard'}?${dashboardStatsQuery(requestedRange)}`, { signal: controller.signal, cache: 'no-store' });
 			const result = await readApiJson<DashboardStats>(response);
 			if (controller.signal.aborted) return false;
 			if (!response.ok || !result.success || !result.data) { setLoadError(true); return false; }
@@ -41,12 +50,13 @@ export function useDashboardSnapshot(range: GatewayTimeRangeValue, timeZone: str
 			if (!controller.signal.aborted) setLoadError(true);
 			return false;
 		} finally { if (!controller.signal.aborted) setLoading(false); }
-	}, [preset, start_date, end_date, timeZone]);
+	}, [preset, start_date, end_date, timeZone, hasAnalytics, scopeIncludesLogs]);
 	useEffect(() => {
+		if (!ready) return;
 		void load('query');
 		return () => abortRef.current?.abort();
-	}, [load]);
+	}, [load, ready]);
 	const refresh = useCallback((source: 'manual' | 'automatic') => load(source), [load]);
-	const controls = useAutoRefresh({ intervalMs, enabled: !loading, paused, refresh });
+	const controls = useAutoRefresh({ intervalMs, enabled: ready && !loading, paused, refresh });
 	return { snapshot, loading, loadError, intervalMs, controls };
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { Button } from '@/components/ui/controls';
 import { AdminPageTitle } from '@/components/admin-page-title';
 import './routes-workspace.css';
 
@@ -28,6 +29,7 @@ import {
 } from './sticky-refresh-preference';
 import { StickySummaryProvider, useStickyRefreshControls } from './sticky-summary-store';
 import { parseRouteWorkspaceView, type RouteFlowDensity, type RouteWorkspaceView } from './types';
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
 
 const ROUTE_DETAIL_STORAGE_KEY = 'octafuse.admin.routes.detailLevel';
 const FLOW_DENSITY_STORAGE_KEY = 'octafuse.admin.routes.flowDensity';
@@ -54,6 +56,7 @@ function subscribeFlowDensity(onStoreChange: () => void) {
 function RoutesContent() {
 	const t = useTranslations('routes');
 	const tCommon = useTranslations('common');
+	const canWriteRoutes = useAdminPagePermissions().includes('routes.write');
 	const [modelLayout, setModelLayout] = useRouteModelLayout();
 	const [catalogView, setCatalogView] = useCatalogView(ROUTE_DETAIL_STORAGE_KEY, 'topology');
 	const density: RouteFlowDensity = catalogView === 'cards' ? 'topology' : 'list';
@@ -117,7 +120,7 @@ function RoutesContent() {
 					<AdminPageTitle>{t('title')}</AdminPageTitle>
 					<p className="mt-1 text-sm text-gray-500">{t('subtitle')}</p>
 				</div>
-				<button type="button" onClick={() => state.handleCreate()} className="inline-flex items-center h-9 gap-2 rounded-lg admin-primary px-4 text-xs font-medium text-white hover:bg-gray-800 focus-visible:outline-gray-500"><PlusIcon className="h-4 w-4" aria-hidden />{t('flow.addRoute')}</button>
+				{canWriteRoutes && <Button tone="primary" onClick={() => state.handleCreate()}><PlusIcon className="h-4 w-4" aria-hidden />{t('flow.addRoute')}</Button>}
 			</div>
 
 			<RouteFilterSidebar
@@ -168,7 +171,7 @@ function RoutesContent() {
 									<button
 										type="button"
 										onClick={state.clearAllFilters}
-										className="font-medium text-gray-800 hover:text-gray-900 focus:outline-none focus-visible:underline"
+										className="font-medium text-gray-800 hover:text-gray-900 ui-focus focus-visible:underline"
 									>
 										{tCommon('clearAllFilters')}
 									</button>
@@ -231,7 +234,7 @@ function RoutesContent() {
 			</section>
 
 			<RouteModal
-				open={state.showModal}
+				open={canWriteRoutes && state.showModal}
 				initialTab={state.routeInitialTab}
 				editingRoute={state.editingRoute}
 				duplicateSourceRouteId={state.duplicateSourceRouteId}
@@ -295,11 +298,11 @@ function RoutesContent() {
 			{state.strategyDialog && (
 				<RoutePolicyDialog
 					dialog={state.strategyDialog}
-					form={state.strategyForm}
+					value={state.tierStrategy}
 					error={state.strategyError}
 					saving={state.strategySaving}
 					onClose={state.closeStrategyDialog}
-					onFormChange={state.setStrategyForm}
+					onChange={state.setTierStrategy}
 					onSave={() => void state.handleSaveStrategy()}
 				/>
 			)}

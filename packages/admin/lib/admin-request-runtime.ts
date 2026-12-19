@@ -40,15 +40,13 @@ export async function resolveAdminRequestRuntime(request?: Request): Promise<{
 		CATALOG_BASE_URL: catalogEnv?.CATALOG_BASE_URL,
 		CATALOG_TIMEOUT_MS: catalogEnv?.CATALOG_TIMEOUT_MS,
 		CATALOG_TTL_MS: catalogEnv?.CATALOG_TTL_MS,
+		ADMIN_USERNAME: cloudflareRuntime ? env?.ADMIN_USERNAME : process.env.ADMIN_USERNAME,
 		DB: env?.DB,
 		ASSETS: env?.ASSETS,
 		DATABASE_URL: cloudflareRuntime ? undefined : process.env.DATABASE_URL,
 		DATABASE_DRIVER: cloudflareRuntime
 			? (env as { DATABASE_DRIVER?: string } | undefined)?.DATABASE_DRIVER
 			: process.env.DATABASE_DRIVER,
-		PROVIDER_MODEL_DISCOVERY_DISABLED_KINDS: cloudflareRuntime
-			? (env as { PROVIDER_MODEL_DISCOVERY_DISABLED_KINDS?: string } | undefined)?.PROVIDER_MODEL_DISCOVERY_DISABLED_KINDS
-			: process.env.PROVIDER_MODEL_DISCOVERY_DISABLED_KINDS,
 	};
 	const storage = await resolveAdminStorageContext(bindings, cloudflareRuntime ? 'cloudflare' : 'node');
 	return { bindings, storage, ctx };

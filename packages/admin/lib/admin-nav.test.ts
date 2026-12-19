@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { canOpenAdminPage, type AdminPageAccess } from './admin-page-permissions';
 import { ADMIN_NAV_GROUPS, formatAdminDocumentTitle, matchAdminNavRoute } from './admin-nav';
 
 describe('matchAdminNavRoute', () => {
@@ -45,6 +46,37 @@ describe('matchAdminNavRoute', () => {
 		assert.equal(matchAdminNavRoute('/gateway/config#config-panel-maintenance')?.nameKey, 'config');
 		assert.equal(ADMIN_NAV_GROUPS.some((group) => group.items.some((item) => item.nameKey === 'maintenance')), false);
 		assert.equal(matchAdminNavRoute('/gateway/admin-api-keys')?.nameKey, 'adminApiKeys');
+	});
+
+	it('opens Config and maintenance tab with config.read permission', () => {
+		const employee: AdminPageAccess = {
+			id: 'employee:fixture', type: 'employee', roleId: 'config',
+			permissions: ['config.read'],
+		};
+		assert.equal(canOpenAdminPage(employee, 'config'), true);
+		assert.equal(canOpenAdminPage(employee, 'maintenance'), true);
+		assert.equal(canOpenAdminPage(employee, 'adminApiKeys'), false);
+		assert.equal(canOpenAdminPage({ ...employee, permissions: ['providers.read'] }, 'config'), false);
+		assert.equal(canOpenAdminPage(null, 'config'), false);
+	});
+
+	it('matches RBAC pages and separates rbac.read from rbac.audit.read', () => {
+		assert.deepEqual(
+			ADMIN_NAV_GROUPS.find((group) => group.groupKey === 'permissions')?.items.map((item) => item.nameKey),
+			['roles', 'permissionAudit'],
+		);
+		assert.equal(matchAdminNavRoute('/gateway/rbac/staff')?.nameKey, 'roles');
+		assert.equal(matchAdminNavRoute('/gateway/rbac/roles')?.nameKey, 'roles');
+		assert.equal(matchAdminNavRoute('/gateway/rbac/audit')?.nameKey, 'permissionAudit');
+		const rbacReader: AdminPageAccess = {
+			id: 'employee:fixture', type: 'employee', roleId: 'test',
+			permissions: ['rbac.read'],
+		};
+		assert.equal(canOpenAdminPage(rbacReader, 'roles'), true);
+		assert.equal(canOpenAdminPage(rbacReader, 'permissionAudit'), false);
+		assert.equal(canOpenAdminPage({ ...rbacReader, permissions: ['rbac.audit.read'] }, 'roles'), false);
+		assert.equal(canOpenAdminPage({ ...rbacReader, permissions: ['rbac.audit.read'] }, 'permissionAudit'), true);
+		assert.equal(canOpenAdminPage({ ...rbacReader, permissions: ['audit.read'] }, 'roles'), false);
 	});
 
 	it('treats user detail as Users', () => {

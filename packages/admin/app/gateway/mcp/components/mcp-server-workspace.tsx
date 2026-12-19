@@ -1,11 +1,12 @@
 'use client';
 
+import { Button, Checkbox, NativeSelect, SearchInput, Switch } from '@/components/ui/controls';
 import { useState } from 'react';
 import { useFeedback } from '@/components/feedback';
 import Link from 'next/link';
 import {
 	ArrowPathIcon,
-	MagnifyingGlassIcon,
+
 	PencilSquareIcon,
 	SignalIcon,
 	CheckCircleIcon,
@@ -217,28 +218,11 @@ export function McpServerWorkspace({
 						</div>
 						<div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3">
 							<div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-500">
-								<button
-									type="button"
-									role="switch"
+								<Switch
 									aria-label={t('toggleServer')}
-									aria-checked={server.status === 'active'}
+									checked={server.status === 'active'}
 									disabled={busy}
-									onClick={onToggleServer}
-									className="inline-flex items-center gap-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
-								>
-									<span
-										className={`relative h-5 w-9 rounded-full ${
-											server.status === 'active' ? 'bg-gray-900' : 'bg-gray-300'
-										}`}
-									>
-										<span
-											className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-												server.status === 'active' ? 'translate-x-4' : ''
-											}`}
-										/>
-									</span>
-									{t(server.status === 'active' ? 'active' : 'disabled')}
-								</button>
+									onClick={onToggleServer}>{t(server.status === 'active' ? 'active' : 'disabled')}</Switch>
 								<span>
 									{t('enabledCount')}{' '}
 									<span className="font-mono text-gray-900">
@@ -326,7 +310,7 @@ export function McpServerWorkspace({
 									type="button"
 									aria-pressed={section === key}
 									onClick={() => setSection(key)}
-									className={`border-b-2 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 ${
+									className={`border-b-2 py-3 text-sm font-medium ui-focus ${
 										section === key
 											? 'border-gray-900 text-gray-900'
 											: 'border-transparent text-gray-500 hover:text-gray-900'
@@ -431,14 +415,13 @@ export function McpServerWorkspace({
 															{t('enableAllNewCount', { count: newIds.length })}
 														</button>
 													) : null}
-													<button
-														type="button"
+													<Button
 														disabled={busy}
 														onClick={() => setReview({ startId: null })}
-														className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+														tone="primary" controlSize="compact"
 													>
 														{t('reviewStart')}
-													</button>
+													</Button>
 												</div>
 											</div>
 											<p className="mt-2 text-xs leading-5 text-amber-700">{t('reviewBannerHint')}</p>
@@ -468,29 +451,28 @@ export function McpServerWorkspace({
 										))}
 									</div>
 									{tab === 'tool' ? (
-										<section className="mb-5 rounded-lg bg-gray-50 p-4">
+										<section className="mb-4 rounded-xl border border-gray-200/80 bg-gray-50/70 px-4 py-3">
 											<div className="flex flex-wrap items-center justify-between gap-2">
-												<h3 className="text-sm font-medium text-gray-900">{t('defaultPrices')}</h3>
-												<button
-													type="button"
+												<div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+													<h3 className="text-sm font-medium text-gray-900">{t('defaultPrices')}</h3>
+													<p className="text-xs text-gray-400">{t('defaultPriceHint')}</p>
+												</div>
+												<Button
 													disabled={busy}
 													onClick={() => onEdit('pricing')}
 													aria-label={t('workspace.editDefaultPricing')}
-													className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 hover:underline disabled:opacity-50"
+													controlSize="dense"
 												>
 													<PencilSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
 													{t('edit')}
-												</button>
+												</Button>
 											</div>
-											<p className="mt-1 text-xs leading-5 text-gray-400">
-												{t('defaultPriceHint')}
-											</p>
 											{server.pricing ? (
 												<McpPricingDetails rule={server.pricing} currency={currency} />
 											) : (
 												<p
 													role="alert"
-													className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700"
+													className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700"
 												>
 													{t('pricing.invalidStored')}
 												</p>
@@ -499,12 +481,7 @@ export function McpServerWorkspace({
 									) : null}
 									<div className="mb-3 flex gap-2">
 										<div className="relative min-w-0 flex-1">
-											<MagnifyingGlassIcon
-												className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400"
-												aria-hidden="true"
-											/>
-											<input
-												type="search"
+											<SearchInput
 												aria-label={t('searchItems')}
 												placeholder={t('searchItems')}
 												value={query}
@@ -512,98 +489,99 @@ export function McpServerWorkspace({
 													setQuery(e.target.value);
 													setSelection(new Set());
 												}}
-												className="w-full rounded-lg border border-gray-200 py-2 pl-9 pr-3 text-sm focus:border-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-100"
 											/>
 										</div>
-										<select
+										<NativeSelect
+											className="max-w-[45%] w-auto"
 											value={filter}
 											aria-label={t('filterItems')}
 											onChange={(e) => {
 												setFilter(e.target.value);
 												setSelection(new Set());
 											}}
-											className="max-w-[45%] rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-600"
 										>
 											{['all', 'pending', 'enabled', 'disabled', 'removed'].map((key) => (
 												<option key={key} value={key}>
 													{t(key === 'all' ? 'currentItems' : key === 'pending' ? 'pendingCount' : key)}
 												</option>
 											))}
-										</select>
-									</div>
-									<div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50/60 px-3 py-2">
-										<label className="inline-flex items-center gap-2 text-xs text-gray-500">
-											<input
-												type="checkbox"
-												checked={allSelected}
-												ref={(node) => {
-													if (node) node.indeterminate = selectedItems.length > 0 && !allSelected;
-												}}
-												disabled={busy || selectable.length === 0}
-												onChange={(e) =>
-													setSelection(e.target.checked ? new Set(selectable.map((item) => item.id)) : new Set())
-												}
-												className="h-4 w-4 rounded accent-gray-950"
-											/>
-											{selectedItems.length ? t('selectedCount', { count: selectedItems.length }) : t('selectVisible')}
-										</label>
-										{selectedItems.length ? (
-											<div className="flex gap-3">
-												<button
-													type="button"
-													disabled={busy || !selectedItems.some((i) => i.status === 'disabled')}
-													onClick={() =>
-														void applyStatus(
-															selectedItems.filter((i) => i.status === 'disabled').map((i) => i.id),
-															'enabled'
-														)
-													}
-													className="text-xs font-medium text-gray-800 hover:underline disabled:text-gray-400"
-												>
-													{t('enable')}
-												</button>
-												<button
-													type="button"
-													disabled={busy || !selectedItems.some((i) => i.status === 'enabled')}
-													onClick={() =>
-														void applyStatus(
-															selectedItems.filter((i) => i.status === 'enabled').map((i) => i.id),
-															'disabled'
-														)
-													}
-													className="text-xs font-medium text-gray-600 hover:underline disabled:text-gray-400"
-												>
-													{t('disable')}
-												</button>
-											</div>
-										) : (
-											<span className="text-xs text-gray-500">{t('itemCount', { count: visible.length })}</span>
-										)}
+										</NativeSelect>
 									</div>
 									{visible.length ? (
-										<ul className="divide-y divide-gray-100">
-											{visible.map((item) => (
-												<McpCatalogItemRow
-													currency={currency}
-													key={item.id}
-													item={item}
-													server={server}
-													busy={busy}
-													selected={selection.has(item.id)}
-													onSelect={(checked) =>
-														setSelection((current) => {
-															const next = new Set(current);
-															if (checked) next.add(item.id);
-															else next.delete(item.id);
-															return next;
-														})
-													}
-													onToggle={(enabled) => void applyStatus([item.id], enabled ? 'enabled' : 'disabled')}
-													onReview={() => setReview({ startId: item.id })}
-													onSavePricing={onSavePricing}
-												/>
-											))}
-										</ul>
+										<div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+											<div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/70 px-4 py-2.5">
+												<label className="inline-flex cursor-pointer items-center gap-3 text-xs text-gray-600">
+													<Checkbox
+														checked={allSelected}
+														ref={(node) => {
+															if (node) node.indeterminate = selectedItems.length > 0 && !allSelected;
+														}}
+														disabled={busy || selectable.length === 0}
+														onChange={(e) =>
+															setSelection(e.target.checked ? new Set(selectable.map((item) => item.id)) : new Set())
+														}
+													/>
+													{selectedItems.length ? t('selectedCount', { count: selectedItems.length }) : t('selectVisible')}
+												</label>
+												{selectedItems.length ? (
+													<div className="flex items-center gap-3">
+														<button
+															type="button"
+															disabled={busy || !selectedItems.some((i) => i.status === 'disabled')}
+															onClick={() =>
+																void applyStatus(
+																	selectedItems.filter((i) => i.status === 'disabled').map((i) => i.id),
+																	'enabled'
+																)
+															}
+															className="text-xs font-medium text-gray-800 hover:underline disabled:text-gray-400"
+														>
+															{t('enable')}
+														</button>
+														<button
+															type="button"
+															disabled={busy || !selectedItems.some((i) => i.status === 'enabled')}
+															onClick={() =>
+																void applyStatus(
+																	selectedItems.filter((i) => i.status === 'enabled').map((i) => i.id),
+																	'disabled'
+																)
+															}
+															className="text-xs font-medium text-gray-600 hover:underline disabled:text-gray-400"
+														>
+															{t('disable')}
+														</button>
+													</div>
+												) : (
+													<span className="text-xs tabular-nums text-gray-500">
+														{t('itemCount', { count: visible.length })}
+													</span>
+												)}
+											</div>
+											<ul className="divide-y divide-gray-100">
+												{visible.map((item) => (
+													<McpCatalogItemRow
+														currency={currency}
+														key={item.id}
+														item={item}
+														server={server}
+														busy={busy}
+														selected={selection.has(item.id)}
+														onSelect={(checked) =>
+															setSelection((current) => {
+																const next = new Set(current);
+																if (checked) next.add(item.id);
+																else next.delete(item.id);
+																return next;
+															})
+														}
+														onToggle={(enabled) => void applyStatus([item.id], enabled ? 'enabled' : 'disabled')}
+														onReview={() => setReview({ startId: item.id })}
+														onSavePricing={onSavePricing}
+													/>
+												))}
+											</ul>
+										</div>
 									) : (
 										<div className="rounded-xl border border-dashed border-gray-200 px-4 py-12 text-center">
 											<p className="text-sm text-gray-500">{t(items.length ? 'noMatchingItems' : 'noItems')}</p>

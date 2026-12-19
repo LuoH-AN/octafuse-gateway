@@ -1,5 +1,8 @@
 'use client';
 
+import { Switch } from '@/components/ui/controls';
+import { useAdminPagePermissions } from '@/lib/admin-page-permissions';
+
 import {
 	ArrowPathIcon,
 	CheckIcon,
@@ -12,7 +15,6 @@ import {
 } from '@heroicons/react/24/outline';
 import { useLocale, useTranslations } from 'next-intl';
 import { VendorIcon } from '@/components/model-vendor-icon';
-import { StatusSwitchTrack } from '@/components/status-switch-track';
 import { formatProviderAccountLabel, providerKindDisplayLabel } from '@/lib/provider-kind';
 import type { CatalogView } from '../../components/catalog-view-toggle';
 import type { GatewayProvider, ProviderKeyStatusKind } from '../types';
@@ -90,6 +92,7 @@ export function ProviderCard(props: ProviderCardProps) {
 	const tFilters = useTranslations('providers.filters');
 	const tList = useTranslations('providers.list');
 	const tCommon = useTranslations('common');
+	const permissions = useAdminPagePermissions();
 	const locale = useLocale();
 
 	const protocols = getProviderProtocolSummaries(provider);
@@ -97,7 +100,7 @@ export function ProviderCard(props: ProviderCardProps) {
 	const hasOfficialUpdate = providerHasOfficialUpdate(provider);
 	const keyStatus = getProviderKeyStatus(provider);
 	const shellStatus: ProviderKeyStatusKind = isActive ? keyStatus : 'disabled';
-	const canCopyKey = keyStatus === 'key_set';
+	const canCopyKey = keyStatus === 'key_set' && permissions.includes('providers.secrets.read');
 	const apiKeyFeedbackId = `provider-api-key:${provider.id}`;
 	const routesCount = Number(provider.routes_count ?? 0);
 	const activeRoutesCount = Number(provider.active_routes_count ?? 0);
@@ -122,25 +125,22 @@ export function ProviderCard(props: ProviderCardProps) {
 	const statusLabel =
 		keyStatus === 'key_set' ? t('keySet') : keyStatus === 'pending' ? t('pending') : t('noKey');
 	const statusControl = (showTrack = !isList) => (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={isActive}
-			disabled={statusTogglingId === provider.id}
-			onClick={(event) => { event.stopPropagation(); void onToggleStatus(provider); }}
-			className={`provider-status-control pointer-events-auto inline-flex min-h-6 items-center gap-1.5 rounded px-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 disabled:cursor-wait disabled:opacity-50 ${isList && !showTrack ? 'xl:hidden' : ''} ${isActive ? 'text-emerald-700 hover:bg-emerald-50' : 'text-gray-500 hover:bg-gray-200'}`}
-			title={isActive ? t('providerEnabled') : t('providerDisabled')}
-			aria-label={isActive ? t('providerEnabled') : t('providerDisabled')}
-		>
-			{showTrack ? (
-				<StatusSwitchTrack checked={isActive} compact={!isList} />
-			) : isActive ? (
+		<Switch
+			compact={!isList}
+			indicator={showTrack ? undefined : isActive ? (
 				<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
 			) : (
 				<PowerIcon className="h-3 w-3 shrink-0" aria-hidden />
 			)}
+			className={`provider-status-control pointer-events-auto px-1 text-xs transition-colors disabled:cursor-wait ${isList && !showTrack ? 'xl:hidden' : ''} ${isActive ? 'text-emerald-700 hover:bg-emerald-50' : 'text-gray-500 hover:bg-gray-200'}`}
+			checked={isActive}
+			disabled={!permissions.includes('providers.write') || statusTogglingId === provider.id}
+			onClick={(event) => { event.stopPropagation(); void onToggleStatus(provider); }}
+			title={isActive ? t('providerEnabled') : t('providerDisabled')}
+			aria-label={isActive ? t('providerEnabled') : t('providerDisabled')}
+		>
 			{tFilters(isActive ? 'active' : 'disabled')}
-		</button>
+		</Switch>
 	);
 	const officialUpdateButton = hasOfficialUpdate ? (
 		<button
@@ -149,7 +149,7 @@ export function ProviderCard(props: ProviderCardProps) {
 				event.stopPropagation();
 				onReviewOfficialUpdate();
 			}}
-			className="pointer-events-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200 transition-colors hover:bg-orange-100 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2"
+			className="pointer-events-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200 transition-colors hover:bg-orange-100 ui-focus"
 			title={provider.kind_orphaned ? t('kindOrphanedTitle') : t('officialUpdateTitle')}
 			aria-label={provider.kind_orphaned ? t('kindOrphanedTitle') : t('officialUpdateTitle')}
 		>
@@ -172,7 +172,7 @@ export function ProviderCard(props: ProviderCardProps) {
 			<button
 				type="button"
 				onClick={() => onEdit(provider)}
-				className={`absolute inset-0 z-0 cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-500 ${isList ? '' : 'rounded-xl'}`}
+				className={`absolute inset-0 z-0 cursor-pointer bg-transparent ui-focus ui-focus-inset ${isList ? '' : 'rounded-xl'}`}
 				title={t('editProvider', { name: accountTitle })}
 				aria-label={t('editProvider', { name: accountTitle })}
 			/>
@@ -181,6 +181,7 @@ export function ProviderCard(props: ProviderCardProps) {
 				<VendorIcon
 					vendor={provider.vendor_key}
 					iconKey={provider.icon_key}
+					customSeed={provider.id}
 					size="default"
 					className={`shrink-0 ${isActive ? '' : 'opacity-60 grayscale'}`}
 				/>
@@ -211,9 +212,9 @@ export function ProviderCard(props: ProviderCardProps) {
 					onClick={() => onViewRoutes(provider)}
 					title={routeTitle}
 					aria-label={t('viewRoutes', { name: provider.name })}
-					className="provider-route-link inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg py-1 text-left text-xs leading-5 text-gray-600 hover:text-gray-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+					className="group/route provider-route-link -mx-1.5 inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md px-1.5 py-1 text-left text-xs leading-5 text-gray-600 transition-colors hover:bg-gray-100/80 hover:text-gray-950 ui-focus"
 				>
-					<span className="provider-route-symbol" aria-hidden><ShareIcon className="h-4 w-4" /></span>
+					<span className="provider-route-symbol" aria-hidden><ShareIcon className="h-3.5 w-3.5" /></span>
 					{routesCount <= 0 ? (
 						<span>{t('noRoutes')}</span>
 					) : isList ? (
@@ -226,14 +227,17 @@ export function ProviderCard(props: ProviderCardProps) {
 							{t('enabledRouteRatio', { active: activeRoutesCount, total: routesCount })}
 						</span>
 					)}
-					<ArrowUpRightIcon className="h-3 w-3 text-gray-400" aria-hidden />
+					<ArrowUpRightIcon
+						className="h-3 w-3 text-gray-400 opacity-0 transition-opacity group-hover/route:opacity-100"
+						aria-hidden
+					/>
 				</button>
 			</div>
 
 			<div className={`provider-capabilities pointer-events-none relative z-10 min-w-0 ${isList ? 'order-2' : ''}`}>
 				{!isList ? <p className="mb-1 text-xs font-medium text-gray-500">{tList('protocols')}</p> : null}
 				{protocols.length > 0 ? (
-					<button type="button" onClick={() => onViewEndpoints(provider)} aria-label={t('editEndpoints', { name: provider.name })} title={t('editEndpoints', { name: provider.name })} className="provider-protocol-trigger pointer-events-auto block w-full rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-500">
+					<button type="button" onClick={() => onViewEndpoints(provider)} aria-label={t('editEndpoints', { name: provider.name })} title={t('editEndpoints', { name: provider.name })} className="provider-protocol-trigger pointer-events-auto block w-full rounded-lg text-left ui-focus">
 						<ProviderProtocolBadges summaries={protocols} muted={!isActive} compact={isList} />
 					</button>
 				) : (
@@ -251,7 +255,7 @@ export function ProviderCard(props: ProviderCardProps) {
 
 			<div data-key-status={keyStatus}
 				className={`provider-key-well pointer-events-none relative z-10 flex flex-wrap items-center gap-x-2 gap-y-1 ${isList ? 'order-3' : `-mx-4 -mb-4 mt-1 justify-between rounded-b-xl border-t px-4 py-2 ${CARD_FOOTER[shellStatus]}`}`}>
-				<div className="flex min-w-0 items-center gap-1">
+				<div className={`flex min-w-0 items-center gap-1 ${isList ? '' : 'w-full'}`}>
 					<span
 						className={`provider-key-label inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ring-1 ring-inset ${STATUS_BADGE[keyStatus]}`}
 					>
@@ -266,7 +270,7 @@ export function ProviderCard(props: ProviderCardProps) {
 									event.stopPropagation();
 									void onCopyApiKey(provider);
 								}}
-								className="pointer-events-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-slate-100 hover:text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500"
+								className="pointer-events-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-slate-100 hover:text-gray-700 ui-focus"
 								title={copiedId === apiKeyFeedbackId ? tCommon('copied') : t('copyApiKey')}
 								aria-label={copiedId === apiKeyFeedbackId ? tCommon('copied') : t('copyApiKey')}
 							>

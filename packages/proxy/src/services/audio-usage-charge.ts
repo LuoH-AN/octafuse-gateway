@@ -49,6 +49,7 @@ import {
 } from '@octafuse/core';
 import { canAffordToolCost } from './tool-usage-charge';
 import type { GatewayCircuitAlertEvent } from './circuit-alert-types';
+import type { GatewayErrorCodeValue } from './gateway-error-codes';
 import { fireGatewayErrorWebhooks } from './alert-webhook';
 import type { RequestTimingSnapshot } from './request-timing';
 import { resolveAudioBillingDuration } from './egress/audio-duration';
@@ -643,6 +644,7 @@ export type RecordAudioUsageParams = {
 	providerModelName?: string | null;
 	modelName?: string | null;
 	providerName?: string | null;
+	providerKind?: string | null;
 	requestBody?: string | null;
 	upstreamRequestBody?: string | null;
 	requestProtocol: UpstreamProtocol;
@@ -663,6 +665,7 @@ export type RecordAudioUsageParams = {
 	status: 'success' | 'error';
 	latencyMs: number;
 	errorMessage?: string | null;
+	gatewayErrorCode?: GatewayErrorCodeValue | null;
 	billing: AudioBillingParams;
 	providerKeyId?: string | null;
 	providerKeyLabel?: string | null;
@@ -774,6 +777,7 @@ export async function recordAudioUsage(params: RecordAudioUsageParams): Promise<
 			providerModelName: params.providerModelName ?? null,
 			modelName: params.modelName ?? null,
 			providerName: params.providerName ?? null,
+			providerKind: params.providerKind ?? null,
 			requestBody: params.requestBody ?? null,
 			upstreamRequestBody: params.upstreamRequestBody ?? null,
 			requestProtocol: params.requestProtocol,
@@ -874,6 +878,7 @@ export async function recordAudioUsage(params: RecordAudioUsageParams): Promise<
 			requestProtocol: params.requestProtocol,
 			upstreamProtocol: params.upstreamProtocol,
 			errorMessage: params.errorMessage ?? null,
+			gatewayErrorCode: params.gatewayErrorCode ?? null,
 			latencyMs: params.latencyMs,
 			providerKeyId: params.providerKeyId ?? null,
 			providerKeyLabel: params.providerKeyLabel ?? null,
