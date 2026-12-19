@@ -11,6 +11,7 @@ export type TextPart =
 			name: string;
 			args: JsonObject;
 			signature?: string;
+			anthropicThinking?: JsonObject[];
 	  }
 	| {
 			type: "result";
@@ -55,6 +56,22 @@ export function objects(value: unknown): JsonObject[] {
 }
 export function string(value: unknown): string {
 	return typeof value === "string" ? value : "";
+}
+
+export function signedAnthropicThinking(block: JsonObject): JsonObject | undefined {
+	if (block.type === "thinking" && typeof block.thinking === "string" && string(block.signature))
+		return { type: "thinking", thinking: block.thinking, signature: block.signature };
+	if (block.type === "redacted_thinking" && string(block.data))
+		return { type: "redacted_thinking", data: block.data };
+	return undefined;
+}
+
+export function toolCallExtraContent(signature?: string, anthropicThinking?: JsonObject[]): JsonObject {
+	if (!signature && !anthropicThinking?.length) return {};
+	return { extra_content: {
+		...(signature ? { google: { thought_signature: signature } } : {}),
+		...(anthropicThinking?.length ? { anthropic: { thinking_blocks: anthropicThinking } } : {}),
+	} };
 }
 function number(value: unknown): number | undefined {
 	return typeof value === "number" ? value : undefined;
@@ -306,15 +323,18 @@ export function decodeTextRequest(
 				if (call.type !== "function")
 					unsupported(`tool call type ${call.type}`);
 				const f = object(call.function);
+				const extra = object(call.extra_content);
+				const anthropicThinking = objects(object(extra.anthropic).thinking_blocks).flatMap((block) => {
+					const signed = signedAnthropicThinking(block);
+					return signed ? [signed] : [];
+				});
 				parts.push({
 					type: "call",
 					id: string(call.id),
 					name: string(f.name),
 					args: argumentsObject(f.arguments),
-					signature:
-						string(
-							object(object(call.extra_content).google).thought_signature
-						) || undefined,
+					signature: string(object(extra.google).thought_signature) || undefined,
+					...(anthropicThinking.length ? { anthropicThinking } : {}),
 				});
 			}
 			if (m.function_call != null) unsupported("legacy function_call");
@@ -660,8 +680,13 @@ export function encodeTextRequest(
 					: "user";
 			const last = messages[messages.length - 1];
 			const key = protocol === "gemini" ? "parts" : "content";
-			if (last?.role === role) (last[key] as JsonObject[]).push(...parts);
-			else messages.push({ role, [key]: parts });
+			const signedThinking = protocol === "anthropic" && role === "assistant"
+				? m.parts.flatMap((part) => part.type === "call" ? part.anthropicThinking ?? [] : [])
+				: [];
+			if (last?.role === role) {
+				(last[key] as JsonObject[]).unshift(...signedThinking);
+				(last[key] as JsonObject[]).push(...parts);
+			} else messages.push({ role, [key]: [...signedThinking, ...parts] });
 		}
 		if (protocol === "anthropic") {
 			body.messages = messages;

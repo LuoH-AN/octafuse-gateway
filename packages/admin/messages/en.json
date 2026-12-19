@@ -1658,6 +1658,7 @@
 				"volcengine-image": "Volcengine Seedream images",
 				"gemini-image": "Gemini official images",
 				"openai-chat-to-anthropic": "OpenAI Chat → Anthropic Messages",
+				"openai-responses-to-gemini": "OpenAI Responses → Gemini",
 				"openai-chat-to-gemini": "OpenAI Chat → Gemini",
 				"anthropic-to-openai-chat": "Anthropic Messages → OpenAI Chat",
 				"anthropic-to-gemini": "Anthropic Messages → Gemini",
@@ -1843,7 +1844,13 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
+					]
+				},
+				"openai-responses-to-gemini": {
+					"purpose": "Converts Responses text requests and function tools to Gemini.",
+					"mapping": [
+						"Supports JSON, SSE, and tool follow-ups that replay the full conversation with store=false."
 					]
 				},
 				"openai-chat-to-gemini": {
@@ -1852,7 +1859,7 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
 					]
 				},
 				"anthropic-to-openai-chat": {
@@ -1861,7 +1868,7 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
 					]
 				},
 				"anthropic-to-gemini": {
@@ -1870,7 +1877,7 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
 					]
 				},
 				"gemini-to-openai-chat": {
@@ -1879,7 +1886,7 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
 					]
 				},
 				"gemini-to-anthropic": {
@@ -1888,7 +1895,7 @@
 						"Maps system instructions, function definitions, tool calls/results, images and common generation parameters.",
 						"Streams text and reasoning immediately; buffers tool arguments for Gemini and Anthropic until complete JSON is available.",
 						"Route custom body parameters use the upstream format. Foreign reasoning signatures and cache controls are not replayed. Built-in tools, multiple candidates and unsupported media return 400.",
-						"For Gemini image input, use base64 data URLs. OpenAI Responses requires its own passthrough route."
+						"For Gemini image input, use base64 data URLs."
 					]
 				}
 			},

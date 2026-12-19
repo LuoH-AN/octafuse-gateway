@@ -10,6 +10,7 @@ import {
 	type TextProtocol,
 } from "./request";
 import { decodeTextResponse, encodeTextResponse } from "./response";
+import { responsesToGeminiRequest } from "./responses";
 import { convertTextHttpResponse } from "./stream";
 
 const schema = {
@@ -768,12 +769,158 @@ describe("text protocol conversion", () => {
 		assert.match(chatWire, /"thought_signature":"gemini-signature"/);
 		assert.match(chatWire, /\[DONE\]/);
 	});
+	it("ignores empty Gemini stream parts while preserving termination and usage", async () => {
+		const events = [
+			{ candidates: [{ content: { parts: [{ text: "OK" }] } }] },
+			{ candidates: [{ content: { parts: [{}] } }] },
+			{ candidates: [{ finishReason: "STOP" }], usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 1 } },
+		];
+		const stream = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+		for (const to of ["openai", "anthropic"] as const) {
+			const result = await convertTextHttpResponse(
+				new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
+				"gemini", to, { model: "catalog", includeUsage: true }
+			);
+			const wire = await result.response.text();
+			assert.equal(await result.completion, null);
+			assert.match(wire, /"OK"/);
+			assert.match(wire, to === "openai" ? /\[DONE\]/ : /event: message_stop/);
+			assert.match(wire, to === "openai" ? /"completion_tokens":1/ : /"output_tokens":1/);
+		}
+	});
+	it("converts Responses tool calls and replays Gemini signatures from standard input items", async () => {
+		const input = [{ role: "user", content: [{ type: "input_text", text: "Weather in Paris?" }] }];
+		const request = {
+			input, store: false, instructions: "Be accurate", max_output_tokens: 100,
+			tools: [{ type: "function", name: "weather", parameters: schema }],
+			tool_choice: { type: "function", name: "weather" },
+			include: ["reasoning.encrypted_content"],
+		};
+		const gemini = responsesToGeminiRequest(request);
+		assert.deepEqual(gemini.generationConfig, { maxOutputTokens: 100 });
+		assert.deepEqual(gemini.toolConfig, { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["weather"] } });
+		for (const stream of [false, true]) {
+			const result = await convertTextHttpResponse(
+				stream ? new Response(sse("gemini"), { headers: { "Content-Type": "text/event-stream" } }) : Response.json(responses.gemini),
+				"gemini", "openai", { model: "catalog", responsesRequest: request }
+			);
+			const payload = await result.response.text();
+			assert.equal(await result.completion, null);
+			const response = stream
+				? payload.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).at(-1).response
+				: JSON.parse(payload);
+			assert.equal(response.status, "completed");
+			assert.equal(response.object, "response");
+			assert.equal(response.usage.output_tokens_details.reasoning_tokens, 2);
+			const signature = response.output.find((item: JsonObject) => item.type === "reasoning");
+			const call = response.output.find((item: JsonObject) => item.type === "function_call");
+			const followup = responsesToGeminiRequest({
+				...request,
+				input: [...input, signature, {
+					type: call.type, call_id: call.call_id, name: call.name, arguments: call.arguments,
+				}, { type: "function_call_output", call_id: call.call_id, output: "20C" }],
+			});
+			const parts = (followup.contents as Array<{ parts: JsonObject[] }>).flatMap((m) => m.parts);
+			assert.equal(parts.find((part) => part.functionCall)?.thoughtSignature, "gemini-signature");
+			assert.deepEqual(parts.find((part) => part.functionResponse)?.functionResponse, {
+				id: call.call_id, name: "weather", response: { result: "20C" },
+			});
+		}
+		assert.throws(() => responsesToGeminiRequest({ ...request, previous_response_id: "resp_1" }), /stateless/);
+	});
+	it("round-trips namespaced Responses function calls in JSON, SSE and tool history", async () => {
+		const weather = { type: "function", name: "weather", parameters: schema };
+		const input = [{ role: "user", content: "Weather in Paris?" }];
+		const request = {
+			input,
+			tools: [
+				weather,
+				{ type: "namespace", name: "maps", description: "Local weather", tools: [weather] },
+				{ type: "namespace", name: "forecast", tools: [weather] },
+			],
+			tool_choice: { type: "function", name: "weather", namespace: "maps" },
+			include: ["reasoning.encrypted_content"],
+		};
+		const wireRequest = responsesToGeminiRequest(request);
+		const [wireTools] = wireRequest.tools as Array<{ functionDeclarations: Array<{ name: string; description?: string }> }>;
+		const [plain, maps, forecast] = wireTools!.functionDeclarations;
+		assert.equal(plain!.name, "weather");
+		assert.equal(maps!.description, "Local weather");
+		assert.equal(new Set([plain!.name, maps!.name, forecast!.name]).size, 3);
+		assert.deepEqual(wireRequest.toolConfig, {
+			functionCallingConfig: { mode: "ANY", allowedFunctionNames: [maps!.name] },
+		});
+		assert.throws(() => responsesToGeminiRequest({ ...request, tool_choice: { ...request.tool_choice, namespace: "unknown" } }), /Forced function/);
+
+		const geminiReply = {
+			candidates: [{
+				content: { parts: [{
+					functionCall: { name: maps!.name, args: { city: "Paris" } }, thoughtSignature: "gemini-signature",
+				}] },
+				finishReason: "STOP",
+			}],
+		};
+		for (const stream of [false, true]) {
+			const upstream = stream
+				? new Response(`data: ${JSON.stringify(geminiReply)}\n\n`, { headers: { "Content-Type": "text/event-stream" } })
+				: Response.json(geminiReply);
+			const result = await convertTextHttpResponse(upstream, "gemini", "openai", { model: "catalog", responsesRequest: request });
+			const payload = await result.response.text();
+			assert.equal(await result.completion, null);
+			const events = stream ? payload.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))) : [];
+			const response = stream ? events.at(-1).response : JSON.parse(payload);
+			const signature = response.output.find((item: JsonObject) => item.type === "reasoning");
+			const call = response.output.find((item: JsonObject) => item.type === "function_call");
+			assert.equal(call.name, "weather");
+			assert.equal(call.namespace, "maps");
+			assert.equal(call.arguments, '{"city":"Paris"}');
+			if (stream) {
+				for (const event of ["response.output_item.added", "response.output_item.done"]) {
+					const item = events.find((entry) => entry.type === event && entry.item.type === "function_call").item;
+					assert.equal(item.namespace, "maps");
+					assert.equal(item.name, "weather");
+				}
+			}
+			const followup = responsesToGeminiRequest({
+				input: [...input, signature, {
+					type: call.type, call_id: call.call_id, name: call.name, namespace: call.namespace, arguments: call.arguments,
+				}, { type: "function_call_output", call_id: call.call_id, output: "20C" }],
+			});
+			const parts = (followup.contents as Array<{ parts: JsonObject[] }>).flatMap((message) => message.parts);
+			assert.deepEqual(parts.find((part) => part.functionCall), {
+				thoughtSignature: "gemini-signature",
+				functionCall: { id: call.call_id, name: maps!.name, args: { city: "Paris" } },
+			});
+			assert.deepEqual(parts.find((part) => part.functionResponse)?.functionResponse, {
+				id: call.call_id, name: maps!.name, response: { result: "20C" },
+			});
+		}
+	});
+	it("assigns distinct Gemini names when namespace aliases collide or exceed the name limit", () => {
+		const weather = { type: "function", name: "weather", parameters: schema };
+		const longName = "function_" + "w".repeat(100);
+		const maps = { type: "namespace", name: "maps", tools: [weather] };
+		const long = { type: "namespace", name: "1/maps", tools: [{ ...weather, name: longName }, { ...weather, name: longName + "2" }] };
+		const declaredNames = (tools: JsonObject[]) => {
+			const request = responsesToGeminiRequest({ input: "Weather in Paris?", tools });
+			const [wireTools] = request.tools as Array<{ functionDeclarations: Array<{ name: string }> }>;
+			return wireTools!.functionDeclarations.map(({ name }) => name);
+		};
+		const [mapsAlias] = declaredNames([maps]);
+		const names = declaredNames([{ ...weather, name: mapsAlias }, maps, long]);
+		assert.equal(names[0], mapsAlias);
+		assert.equal(new Set(names).size, 4);
+		assert.equal(names[3], declaredNames([{ ...long, tools: [long.tools[1]!] }])[0]);
+		for (const name of names) assert.match(name, /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/);
+	});
 	it("reports malformed and truncated streams as native errors without successful termination", async () => {
 		for (const from of ["openai", "anthropic", "gemini"] as const) {
 			const valid = sse(from);
+			const malformedGeminiPart = 'data: {"candidates":[{"content":{"parts":[null]}}]}\n\n';
 			for (const invalid of [
 				"data: {oops}\n\n",
 				valid.slice(0, valid.indexOf("你好")) + "",
+				...(from === "gemini" ? [malformedGeminiPart + valid] : []),
 			]) {
 				const result = await convertTextHttpResponse(
 					new Response(invalid, {

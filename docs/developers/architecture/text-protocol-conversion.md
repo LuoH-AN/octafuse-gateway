@@ -1,6 +1,6 @@
 # 文本协议转换
 
-代理服务支持 OpenAI Chat Completions、Anthropic Messages、Gemini generateContent 三类文本 API 的六个跨协议方向。普通 JSON 响应和流式 SSE 均按客户端协议返回。OpenAI Responses 仍使用独立的同协议透传路由。
+代理服务支持 OpenAI Chat Completions、Anthropic Messages 和 Gemini generateContent 之间的文本互转，也支持从 OpenAI Responses 调用 Gemini。普通 JSON 响应和流式 SSE 均按客户端协议返回。
 
 ## 配置
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | OpenAI `/v1/chat/completions` | Anthropic `/v1/messages` | `openai-chat-to-anthropic` |
 | OpenAI `/v1/chat/completions` | Gemini generateContent | `openai-chat-to-gemini` |
+| OpenAI `/v1/responses` | Gemini generateContent | `openai-responses-to-gemini` |
 | Anthropic `/v1/messages` | OpenAI Chat Completions | `anthropic-to-openai-chat` |
 | Anthropic `/v1/messages` | Gemini generateContent | `anthropic-to-gemini` |
 | Gemini `/v1beta/models/{model}:{action}` | OpenAI Chat Completions | `gemini-to-openai-chat` |
@@ -18,6 +19,8 @@
 同协议路由继续使用 `passthrough`。转换路由需要显式创建；新增某个上游或导入模型不会自动开启其他客户端入口。供应商只需提供适配器上游侧的端点，例如 `anthropic-to-openai-chat` 只需要供应商的 OpenAI Chat 端点。
 
 同一请求入口的路由池（Route Pool）可包含同协议透传目标和转换目标。故障转移的每次尝试重新从客户端请求构造目标协议的请求体，不修改客户端历史。
+
+Responses 转换使用无状态请求。续轮应发送完整的 `input`，包括上一轮的 `output` 项和本轮的 `function_call_output`，并设置 `store: false`。如需在会话中回传 Gemini 工具签名，可请求 `include: ["reasoning.encrypted_content"]` 并保留返回的推理项。服务端会话、后台任务和存储接口需使用原生 Responses 路由。
 
 ## 支持范围
 

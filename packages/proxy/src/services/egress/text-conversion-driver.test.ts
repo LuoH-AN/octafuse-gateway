@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import type { GatewayRepositories } from '@octafuse/core';
-import { TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { RESPONSES_TO_ANTHROPIC_ADAPTER, RESPONSES_TO_GEMINI_ADAPTER, TEXT_REQUEST_CONVERSION_ADAPTERS, TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
 import type { JsonObject, TextProtocol } from '@octafuse/core/text-protocol';
 import type { RouteResult } from '../model-router';
-import { proxyAnthropicMessages, proxyChatCompletions, proxyGeminiContent } from '../proxy';
+import { proxyAnthropicMessages, proxyChatCompletions, proxyGeminiContent, proxyResponses } from '../proxy';
 import { resetProviderCircuitStateForTests } from '../provider-circuit-breaker';
 import { dispatchTextConversion, textConversionUpstreamBodyForLog } from './text-conversion-driver';
 
@@ -57,7 +57,7 @@ const stream: Record<TextProtocol, string> = {
 		'data: {"responseId":"message-id","candidates":[{"index":0,"content":{"parts":[{"text":"hello"}]}}]}\n\ndata: {"candidates":[{"index":0,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":1,"totalTokenCount":14}}\n\n',
 };
 function route(
-	adapter: (typeof TEXT_CONVERSION_ADAPTERS)[number],
+	adapter: (typeof TEXT_REQUEST_CONVERSION_ADAPTERS)[number],
 	overrides: Partial<RouteResult> = {}
 ): RouteResult {
 	return {
@@ -91,6 +91,105 @@ beforeEach(() => resetProviderCircuitStateForTests());
 afterEach(() => mock.restoreAll());
 
 describe('text conversion dispatch', () => {
+	it('dispatches a Responses request against a Gemini target through failover', async () => {
+		const fetch = mock.method(globalThis, 'fetch', async (url: URL, init?: RequestInit) => {
+			assert.match(String(url), /native-model:streamGenerateContent/);
+			const body = JSON.parse(String(init?.body));
+			assert.match(JSON.stringify(body.contents), /private prompt/);
+			const [tool] = body.tools[0].functionDeclarations;
+			assert.match(tool.name, /^ns_maps__weather/);
+			assert.equal(body.toolConfig.functionCallingConfig.mode, 'ANY');
+			return new Response(stream.gemini, { headers: { 'Content-Type': 'text/event-stream' } });
+		});
+		const target = route(RESPONSES_TO_GEMINI_ADAPTER);
+		const result = await proxyResponses(repos, [target], {
+			model: 'catalog', input: 'private prompt', store: false, stream: true,
+			tools: [{ type: 'web_search' }, {
+				type: 'namespace', name: 'maps', tools: [{ type: 'function', name: 'weather' }],
+			}],
+			tool_choice: 'required',
+		});
+		assert.equal(result.response.status, 200);
+		assert.equal(result.response.headers.get('X-Octafuse-Disabled-Tools'), 'web_search');
+		assert.match(await result.response.text(), /event: response.completed/);
+		assert.equal((await result.usagePromise).input_tokens, 10);
+		assert.equal(result.chosenRoute.adapter, target.adapter);
+		assert.equal(fetch.mock.callCount(), 1);
+	});
+	for (const streaming of [false, true]) {
+		it(`converts Responses ${streaming ? 'SSE' : 'JSON'} and a namespaced tool continuation through Messages`, async () => {
+			const input = [{ role: 'user', content: 'Check the weather' }];
+			const thought = { type: 'thinking', thinking: 'Check the city', signature: 'signed-thinking' };
+			const target = streaming ? route(RESPONSES_TO_ANTHROPIC_ADAPTER, {
+				providerModelName: 'gemini-4-neon-cc-format',
+				providerEndpoints: { anthropic: { base: 'https://anyrouter.top' } },
+			}) : route(RESPONSES_TO_ANTHROPIC_ADAPTER);
+			const request = {
+				model: 'catalog', input, store: false, stream: streaming, parallel_tool_calls: false,
+				include: ['reasoning.encrypted_content'],
+				tools: [{ type: 'namespace', name: 'maps', tools: [{ type: 'function', name: 'weather' }] }],
+				tool_choice: { type: 'function', name: 'weather', namespace: 'maps' },
+			};
+			const fetch = mock.method(globalThis, 'fetch', async (url: URL, init?: RequestInit) => {
+				assert.match(String(url), /\/v1\/messages$/);
+				assert.equal(new Headers(init?.headers).get('anthropic-version'), '2023-06-01');
+				const body = JSON.parse(String(init?.body));
+				const [tool] = body.tools;
+				assert.match(tool.name, /^ns_maps__weather/);
+				assert.equal(body.stream, streaming);
+				assert.equal(body.max_tokens, 4096);
+				assert.deepEqual(body.tool_choice, { type: 'tool', name: tool.name, ...(!streaming ? { disable_parallel_tool_use: true } : {}) });
+				if (body.messages.length > 1) {
+					const { content: [signed, call] } = body.messages[1];
+					const { content: [answer] } = body.messages[2];
+					assert.deepEqual(signed, thought);
+					assert.deepEqual(call, { type: 'tool_use', id: answer.tool_use_id, name: tool.name, input: { city: 'Paris' } });
+					assert.equal(answer.type, 'tool_result');
+					assert.deepEqual(answer.content, [{ type: 'text', text: '20 C' }]);
+					return streaming
+						? new Response(stream.anthropic, { headers: { 'Content-Type': 'text/event-stream' } })
+						: Response.json(json.anthropic);
+				}
+				const call = { type: 'tool_use', id: 'toolu_weather', name: tool.name, input: { city: 'Paris' } };
+			if (!streaming) return Response.json({ ...json.anthropic, content: [thought, call], stop_reason: 'tool_use' });
+				const events = [
+					{ type: 'message_start', message: { id: 'msg_a', usage: { input_tokens: 8 } } },
+				{ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+				{ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: thought.thinking } },
+				{ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: thought.signature } },
+					{ type: 'content_block_stop', index: 0 },
+				{ type: 'content_block_start', index: 1, content_block: call },
+				{ type: 'content_block_stop', index: 1 },
+					{ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3, output_tokens_details: { thinking_tokens: 2 } } },
+					{ type: 'message_stop' },
+				];
+				return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+					headers: { 'Content-Type': 'text/event-stream' },
+				});
+			});
+			const first = await proxyResponses(repos, [target], request);
+			assert.equal(first.response.status, 200);
+			const payload = await first.response.text();
+			const response = streaming
+				? payload.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6))).at(-1).response
+				: JSON.parse(payload);
+			if (streaming) assert.equal(response.usage.output_tokens_details.reasoning_tokens, 2);
+			const [reasoning, call] = response.output;
+			assert.equal(reasoning.type, 'reasoning');
+			assert.deepEqual(reasoning.summary, []);
+			assert.ok(reasoning.encrypted_content);
+			assert.equal(call.type, 'function_call');
+			assert.equal(call.call_id, 'toolu_weather');
+			assert.equal(call.namespace, 'maps');
+			assert.equal(call.name, 'weather');
+			const next = await proxyResponses(repos, [target], {
+				...request, input: [...input, ...response.output, { type: 'function_call_output', call_id: call.call_id, output: '20 C' }],
+			});
+			assert.equal(next.response.status, 200);
+			assert.match(await next.response.text(), /hello/);
+			assert.equal(fetch.mock.callCount(), 2);
+		});
+	}
 	for (const adapter of TEXT_CONVERSION_ADAPTERS) {
 		const from = adapter.request.protocol;
 		const to = adapter.upstream.protocol;

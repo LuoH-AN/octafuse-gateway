@@ -9,8 +9,8 @@ import {
 	resolveProviderUpstreamSecret,
 	routeCustomParamsBody,
 } from '@octafuse/core';
-import { isDashScopeAsyncFileAdapter, TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
-import { convertTextHttpResponse, convertTextRequest, TextProtocolError } from '@octafuse/core/text-protocol';
+import { isDashScopeAsyncFileAdapter, TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { convertResponsesRequest, convertTextHttpResponse, convertTextRequest, TextProtocolError } from '@octafuse/core/text-protocol';
 import { mergeRouteRequestBody } from '@octafuse/core/route-custom-params';
 import { resolveCustomParamsLayers } from '@octafuse/core/provider-custom-params';
 import {
@@ -1039,11 +1039,15 @@ function preparePlaygroundUpstreamRequest(route: PlaygroundResolvedRoute, input:
 	if (!isPlainObject(clientBody)) {
 		throw badRequest('body must be a JSON object');
 	}
-	const textAdapter = route.modelKind === 'llm' ? TEXT_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter) : undefined;
+	const textAdapter = route.modelKind === 'llm' ? TEXT_REQUEST_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter) : undefined;
 	const conversionStream = textAdapter?.request.protocol === 'gemini' ? input.geminiAction === 'streamGenerateContent' : clientBody.stream === true;
 	let userBody = clientBody;
 	if (textAdapter) {
-		try { userBody = convertTextRequest(textAdapter.request.protocol, textAdapter.upstream.protocol, clientBody, conversionStream); }
+		try {
+			userBody = textAdapter.request.operation === 'responses'
+				? convertResponsesRequest(textAdapter.upstream.protocol, clientBody, conversionStream)
+				: convertTextRequest(textAdapter.request.protocol, textAdapter.upstream.protocol, clientBody, conversionStream);
+		}
 		catch (error) { if (error instanceof TextProtocolError) throw badRequest(error.message); throw error; }
 	}
 
@@ -1903,6 +1907,7 @@ export async function invokePlaygroundUpstream(
 	if (textAdapter) {
 		const converted = await convertTextHttpResponse(response, textAdapter.upstream.protocol, textAdapter.request.protocol, {
 			model: typeof clientBody.model === 'string' ? clientBody.model : route.providerModelName,
+			responsesRequest: textAdapter.request.operation === 'responses' ? clientBody : undefined,
 			includeUsage: isPlainObject(clientBody.stream_options) && clientBody.stream_options.include_usage === true,
 		});
 		response = converted.response;

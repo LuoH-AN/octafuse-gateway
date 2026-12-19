@@ -1,10 +1,12 @@
 /**
- * 用户路由：`POST /v1/responses`（OpenAI Responses 协议透传）。
+ * 用户路由：`POST /v1/responses`。
  * 公共流水线见 `proxy-pipeline.ts`；本文件只保留 Responses 的脱敏、状态路由守卫与 dispatch。
  */
 import { Hono } from 'hono';
+import { isResponsesConversionAdapter } from '@octafuse/core/adapters/registry';
 import { requireApiKey } from '../../middleware/auth';
 import { describeResponsesOutcome } from '../../services/accounting';
+import { textConversionUpstreamBodyForLog } from '../../services/egress/text-conversion-driver';
 import type { RouteResult } from '../../services/model-router';
 import { proxyResponses } from '../../services/proxy';
 import { finalizeRequestLogJson } from '../../services/request-log-shared';
@@ -49,6 +51,8 @@ function responsesRequestBodyForLog(body: Record<string, unknown>): string | nul
 }
 
 function responsesUpstreamWireBodyForLog(route: RouteResult, body: Record<string, unknown>): string | null {
+	if (isResponsesConversionAdapter(route.adapter))
+		return textConversionUpstreamBodyForLog(route, 'responses', body, body.stream === true);
 	const merged = buildRouteRequestBody(route, body);
 	const wire = { ...merged, model: route.providerModelName };
 	return finalizeRequestLogJson(responsesBodyRedactedForLog(wire));

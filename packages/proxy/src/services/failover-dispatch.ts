@@ -7,7 +7,7 @@
  */
 import type { GatewayRepositories, RouteStrategyName, UpstreamProtocol } from '@octafuse/core';
 import { DEFAULT_ROUTE_STRATEGY, fingerprintProviderApiKey } from '@octafuse/core';
-import { TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
 import { overlayClientHeadersOnRouteCustomParams } from '@octafuse/core/route-custom-params';
 import type { RoutePoolStickyRoutingConfig } from '@octafuse/core/db/route-pool-sticky-types';
 import type { RouteResult } from './model-router';
@@ -334,7 +334,7 @@ export async function failoverDispatch(
 	const protocolRoutes = routes
 		.filter((route) => {
 			if (expectedProtocols.includes(route.upstreamProtocol)) return true;
-			const conversion = TEXT_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
+			const conversion = TEXT_REQUEST_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
 			if (conversion && expectedProtocols.includes(conversion.request.protocol) && conversion.upstream.protocol === route.upstreamProtocol) return true;
 			console.warn(
 				`[Gateway Proxy] unsupported protocol, skipping providerId=${route.providerId} protocol=${route.upstreamProtocol}`

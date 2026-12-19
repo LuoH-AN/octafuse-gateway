@@ -1,5 +1,5 @@
 import { loadPlaygroundSampleBody, type PlaygroundLlmFamily, type PlaygroundLlmSampleId } from './samples';
-import { TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
 
 type RouteHint = {
 	model_id: string;
@@ -11,7 +11,7 @@ type RouteHint = {
 
 export function quickTestLlmFamily(route: RouteHint, mediaModel = false): PlaygroundLlmFamily | null {
 	if (mediaModel) return null;
-	const conversion = TEXT_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
+	const conversion = TEXT_REQUEST_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
 	const protocol = conversion?.request.protocol ?? route.upstream_protocol;
 	const operation = conversion?.request.operation ?? route.upstream_operation;
 	if (protocol === 'openai' && operation === 'chat') return 'openai_chat';

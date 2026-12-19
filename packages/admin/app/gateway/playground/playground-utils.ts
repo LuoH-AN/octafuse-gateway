@@ -38,8 +38,8 @@ import {
 	type PlaygroundLlmSampleId,
 } from '@/lib/playground/samples';
 import { normalizeProtocol } from '@/lib/playground/usage-parsing';
-import { TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
-import { convertTextRequest } from '@octafuse/core/text-protocol';
+import { TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { convertTextRequest, responsesToGeminiRequest } from '@octafuse/core/text-protocol';
 import type { AdminModelRow } from '@/lib/services/admin/types';
 import type { ModelKindFilter } from '../models/types';
 import type { RouteListRow } from './types';
@@ -308,9 +308,13 @@ export function previewPlaygroundMergedBody(input: {
 	} catch {
 		return { status: 'invalid' };
 	}
-	const conversion = TEXT_CONVERSION_ADAPTERS.find(adapter => adapter.id === input.adapter);
+	const conversion = TEXT_REQUEST_CONVERSION_ADAPTERS.find(adapter => adapter.id === input.adapter);
 	if (conversion) {
-		try { userBody = convertTextRequest(conversion.request.protocol, conversion.upstream.protocol, userBody, conversion.request.protocol === 'gemini' ? input.geminiAction === 'streamGenerateContent' : userBody.stream === true); }
+		try {
+			userBody = conversion.request.operation === 'responses'
+				? responsesToGeminiRequest(userBody)
+				: convertTextRequest(conversion.request.protocol, conversion.upstream.protocol, userBody, conversion.request.protocol === 'gemini' ? input.geminiAction === 'streamGenerateContent' : userBody.stream === true);
+		}
 		catch { return { status: 'invalid' }; }
 	}
 
@@ -447,12 +451,12 @@ export function isResponsesPlaygroundRoute(route: RouteListRow | null | undefine
 
 export function resolvePlaygroundLlmFamily(route: RouteListRow | null | undefined): PlaygroundLlmFamily | null {
 	if (!route) return null;
-	const conversion = TEXT_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
+	const conversion = TEXT_REQUEST_CONVERSION_ADAPTERS.find(adapter => adapter.id === route.adapter);
 	const proto = conversion?.request.protocol ?? normalizeProtocol(route.upstream_protocol);
 	if (proto === 'anthropic') return 'anthropic';
 	if (proto === 'gemini') return 'gemini';
 	if (proto === 'openai') {
-		return route.upstream_operation?.trim() === 'responses' ? 'openai_responses' : 'openai_chat';
+		return (conversion?.request.operation ?? route.upstream_operation?.trim()) === 'responses' ? 'openai_responses' : 'openai_chat';
 	}
 	return null;
 }

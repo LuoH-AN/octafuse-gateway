@@ -70,6 +70,8 @@ describe('adapter registry', () => {
 			'anthropic-to-gemini',
 			'gemini-to-openai-chat',
 			'gemini-to-anthropic',
+			'openai-responses-to-gemini',
+			'openai-responses-to-anthropic',
 		]);
 	});
 
@@ -119,7 +121,13 @@ describe('adapter registry', () => {
 			upstreamProtocol: 'minimax',
 			upstreamOperation: 'audio.transcriptions',
 		});
-		assert.equal(listConversionAdapters().length, 26);
+		assert.equal(listConversionAdapters().length, 28);
+		assert.deepEqual(ROUTE_ADAPTER_MAPPINGS['openai-responses-to-anthropic'], {
+			requestProtocol: 'openai',
+			requestOperation: 'responses',
+			upstreamProtocol: 'anthropic',
+			upstreamOperation: 'messages',
+		});
 		assert.deepEqual(ROUTE_ADAPTER_MAPPINGS['dashscope-tts-qwen-audio'], {
 			requestProtocol: 'openai',
 			requestOperation: 'audio.speech',

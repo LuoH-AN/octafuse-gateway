@@ -312,6 +312,34 @@ export const TEXT_CONVERSION_ADAPTERS = [
 	},
 ] as const satisfies readonly AdapterDescriptor[];
 
+export const RESPONSES_TO_GEMINI_ADAPTER = {
+	...TEXT_CONVERSION_METADATA,
+	id: 'openai-responses-to-gemini',
+	optionKey: 'openai-responses-to-gemini',
+	request: { protocol: 'openai', operation: 'responses' },
+	upstream: { protocol: 'gemini', operations: ['models.generate'] },
+	requiredUpstreamCapabilities: ['models.generate'],
+	publicPath: '/v1/responses',
+} as const satisfies AdapterDescriptor;
+
+export const RESPONSES_TO_ANTHROPIC_ADAPTER = {
+	...TEXT_CONVERSION_METADATA,
+	id: 'openai-responses-to-anthropic',
+	optionKey: 'openai-responses-to-anthropic',
+	request: { protocol: 'openai', operation: 'responses' },
+	upstream: { protocol: 'anthropic', operations: ['messages'] },
+	requiredUpstreamCapabilities: ['messages'],
+	publicPath: '/v1/responses',
+} as const satisfies AdapterDescriptor;
+
+const RESPONSES_CONVERSION_ADAPTERS = [RESPONSES_TO_GEMINI_ADAPTER, RESPONSES_TO_ANTHROPIC_ADAPTER] as const;
+
+export const TEXT_REQUEST_CONVERSION_ADAPTERS = [...TEXT_CONVERSION_ADAPTERS, ...RESPONSES_CONVERSION_ADAPTERS] as const;
+
+export function isResponsesConversionAdapter(id: string): boolean {
+	return RESPONSES_CONVERSION_ADAPTERS.some((adapter) => adapter.id === id);
+}
+
 export function isTextConversionAdapter(id: string): boolean {
 	return TEXT_CONVERSION_ADAPTERS.some((adapter) => adapter.id === id);
 }
@@ -698,7 +726,7 @@ const CONVERSION_ADAPTERS = [
 		protectedUpstreamPaths: ['model_id', 'timestamps_granularity', 'webhook'],
 		extraBodyExample: { tag_audio_events: false, num_speakers: 2 },
 	},
-...TEXT_CONVERSION_ADAPTERS,
+	...TEXT_REQUEST_CONVERSION_ADAPTERS,
 ] as const satisfies readonly AdapterDescriptor[];
 
 function passthroughDescriptor(input: {

@@ -1,7 +1,10 @@
-import { TEXT_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { TEXT_REQUEST_CONVERSION_ADAPTERS } from '@octafuse/core/adapters/registry';
+import { resolveUpstreamEndpoint } from '@octafuse/core/provider-endpoints';
 import {
 	convertTextHttpResponse,
 	convertTextRequest,
+	convertResponsesRequest,
+	object,
 	TextProtocolError,
 	textErrorPayload,
 	type JsonObject,
@@ -21,10 +24,26 @@ import {
 import { dispatchOpenAiRoute, type OpenAiDispatchOptions } from './openai-driver';
 import { dispatchAnthropicRoute } from './anthropic-driver';
 import { dispatchGeminiRoute } from './gemini-driver';
+import { withoutOptionalResponsesWebSearch } from './openai-responses-compat';
+
+type TextClientProtocol = TextProtocol | 'responses';
+
+function convertRequest(route: RouteResult, from: TextClientProtocol, to: TextProtocol, body: JsonObject, stream: boolean): JsonObject {
+	const wire = from === 'responses' ? convertResponsesRequest(to, body, stream) : convertTextRequest(from, to, body, stream);
+	if (to !== 'anthropic') return wire;
+	// AnyRouter's Gemini Messages bridge rejects Anthropic's parallel tool control.
+	const toolChoice = object(wire.tool_choice);
+	if (toolChoice.disable_parallel_tool_use != null && /^gemini-.*-cc-format$/.test(route.providerModelName)) {
+		const endpoint = resolveUpstreamEndpoint('anthropic', 'messages', route.providerEndpoints, { providerId: route.providerId });
+		if (new URL(endpoint).hostname === 'anyrouter.top') delete toolChoice.disable_parallel_tool_use;
+	}
+	if (buildRouteRequestBody(route, wire).max_tokens == null) wire.max_tokens = 4096;
+	return wire;
+}
 
 export async function dispatchTextConversion(
 	route: RouteResult,
-	from: TextProtocol,
+	from: TextClientProtocol,
 	body: JsonObject,
 	stream: boolean,
 	requestSignal?: AbortSignal,
@@ -32,24 +51,25 @@ export async function dispatchTextConversion(
 	attempt?: RequestTimingAttempt,
 	options?: OpenAiDispatchOptions
 ): Promise<ProxyDispatchResult> {
-	const descriptor = TEXT_CONVERSION_ADAPTERS.find((adapter) => adapter.id === route.adapter);
+	const descriptor = TEXT_REQUEST_CONVERSION_ADAPTERS.find((adapter) => adapter.id === route.adapter);
+	const clientProtocol = from === 'responses' ? 'openai' : from;
 	if (
 		!descriptor ||
-		descriptor.request.protocol !== from ||
+		descriptor.request.protocol !== clientProtocol ||
+		(descriptor.request.operation === 'responses') !== (from === 'responses') ||
 		descriptor.upstream.protocol !== route.upstreamProtocol
 	) {
 		throw new Error(`Invalid text conversion adapter: ${route.adapter}`);
 	}
 	const to = descriptor.upstream.protocol;
+	const fallback = from === 'responses' ? withoutOptionalResponsesWebSearch(body) : null;
 	let wire: JsonObject;
 	try {
-		wire = convertTextRequest(from, to, body, stream);
-		if (to === 'anthropic' && buildRouteRequestBody(route, wire).max_tokens == null)
-			wire.max_tokens = 4096;
+		wire = convertRequest(route, from, to, fallback?.body ?? body, stream);
 	} catch (error) {
 		if (!(error instanceof TextProtocolError)) throw error;
 		return {
-			response: new Response(JSON.stringify(textErrorPayload(from, error.message, 400)), {
+			response: new Response(JSON.stringify(textErrorPayload(clientProtocol, error.message, 400)), {
 				status: 400,
 				headers: { 'Content-Type': 'application/json' },
 			}),
@@ -73,11 +93,16 @@ export async function dispatchTextConversion(
 					attempt,
 					options
 			  );
-	const converted = await convertTextHttpResponse(result.response, to, from, {
+	const converted = await convertTextHttpResponse(result.response, to, clientProtocol, {
 		model: typeof body.model === 'string' ? body.model : route.providerModelName,
+		responsesRequest: from === 'responses' ? body : undefined,
 		includeUsage:
 			(body.stream_options as { include_usage?: unknown } | undefined)?.include_usage === true,
 	});
+	if (fallback) {
+		converted.response.headers.set('X-Octafuse-Disabled-Tools', fallback.disabledTools.join(','));
+		converted.response.headers.append('Warning', '299 Octafuse "Upstream does not support built-in web search; optional tool disabled"');
+	}
 	return {
 		...result,
 		response: converted.response,
@@ -90,16 +115,17 @@ export async function dispatchTextConversion(
 /** Native upstream parameters, with conversation content and tool definitions redacted. */
 export function textConversionUpstreamBodyForLog(
 	route: RouteResult,
-	from: TextProtocol,
+	from: TextClientProtocol,
 	body: JsonObject,
 	stream: boolean
 ): string | null {
-	const descriptor = TEXT_CONVERSION_ADAPTERS.find((adapter) => adapter.id === route.adapter);
+	const descriptor = TEXT_REQUEST_CONVERSION_ADAPTERS.find((adapter) => adapter.id === route.adapter);
 	if (!descriptor) return null;
 	try {
 		const to = descriptor.upstream.protocol;
-		const wire = buildRouteRequestBody(route, convertTextRequest(from, to, body, stream));
-		if (to === 'anthropic' && wire.max_tokens == null) wire.max_tokens = 4096;
+		const fallback = from === 'responses' ? withoutOptionalResponsesWebSearch(body) : null;
+		const converted = convertRequest(route, from, to, fallback?.body ?? body, stream);
+		const wire = buildRouteRequestBody(route, converted);
 		const redacted: JsonObject = {
 			...wire,
 			model: route.providerModelName,

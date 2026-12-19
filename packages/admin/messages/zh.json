@@ -1658,6 +1658,7 @@
 				"volcengine-image": "火山方舟 Seedream 生图",
 				"gemini-image": "Gemini 官方生图",
 				"openai-chat-to-anthropic": "OpenAI Chat → Anthropic Messages",
+				"openai-responses-to-gemini": "OpenAI Responses → Gemini",
 				"openai-chat-to-gemini": "OpenAI Chat → Gemini",
 				"anthropic-to-openai-chat": "Anthropic Messages → OpenAI Chat",
 				"anthropic-to-gemini": "Anthropic Messages → Gemini",
@@ -1843,7 +1844,13 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
+					]
+				},
+				"openai-responses-to-gemini": {
+					"purpose": "将 Responses 文本请求和函数工具转换为 Gemini 格式。",
+					"mapping": [
+						"支持 JSON、SSE 和函数工具续轮。续轮需要传入完整历史并设置 store=false。"
 					]
 				},
 				"openai-chat-to-gemini": {
@@ -1852,7 +1859,7 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
 					]
 				},
 				"anthropic-to-openai-chat": {
@@ -1861,7 +1868,7 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
 					]
 				},
 				"anthropic-to-gemini": {
@@ -1870,7 +1877,7 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
 					]
 				},
 				"gemini-to-openai-chat": {
@@ -1879,7 +1886,7 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
 					]
 				},
 				"gemini-to-anthropic": {
@@ -1888,7 +1895,7 @@
 						"映射系统提示、函数定义、工具调用与结果、图片及常用生成参数。",
 						"文本与推理内容即时流式输出；Gemini 和 Anthropic 的工具参数待 JSON 完整后输出。",
 						"路由自定义请求体使用上游格式。跨厂商推理签名与缓存控制不回传；内置工具、多候选和不支持的媒体返回 400。",
-						"Gemini 图片输入请使用 base64 data URL。OpenAI Responses 仍需单独配置透传路由。"
+						"Gemini 图片输入请使用 base64 data URL。"
 					]
 				}
 			},

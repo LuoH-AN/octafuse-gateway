@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Responses 接入 Anthropic Messages**：`openai-responses-to-anthropic` 路由将 `/v1/responses` 转成上游 Messages 请求，并以 Responses JSON 或 SSE 回传文本和函数工具调用，支持带完整历史的工具续轮。
+
+- **Codex 工具兼容**：Responses 到 Gemini 的路由支持命名空间里的函数工具，JSON、SSE 和工具结果续轮均保留函数所属的命名空间。
+
+- **Responses 接入 Gemini**：可使用 `openai-responses-to-gemini` 路由适配器，通过 `POST /v1/responses` 调用 Gemini 上游，支持 JSON、SSE、函数工具调用和携带完整历史的续轮。
+
+- **Gemini 流式转换**：跳过 Gemini 上游发送的空内容块，避免转换为 OpenAI Chat 或 Anthropic Messages 时提前中断。
+
 - **上游同步**：合入上游 v2.21.0（`284f608d`），保留 fork 的文本协议转换与 Responses 兼容修补。
 
 - **工具续轮签名修复**：Anthropic 格式的转换响应通过 `tool_use.extra_content.google.thought_signature` 保留 Google 函数调用签名，回传到 OpenAI 兼容或 Gemini 上游时恢复签名，修复首轮成功、工具结果续轮返回 400 的问题；JSON 与 SSE 均支持，原生 Anthropic 出站请求继续过滤外来签名。

@@ -17,12 +17,22 @@ export function withoutOptionalResponsesWebSearch(body: JsonObject): OptionalWeb
 		return false;
 	});
 	if (disabledTools.size === 0) return null;
-	const functions = tools.filter((tool: unknown) => isJsonObject(tool) && tool.type === 'function');
+	const functions = tools.flatMap((tool: unknown) => {
+		if (!isJsonObject(tool)) return [];
+		if (tool.type === 'function') return [{ name: tool.name, namespace: '' }];
+		if (tool.type !== 'namespace' || typeof tool.name !== 'string' || !tool.name || !Array.isArray(tool.tools)) return [];
+		return tool.tools.flatMap((member: unknown) => isJsonObject(member) && member.type === 'function'
+			? [{ name: member.name, namespace: tool.name }]
+			: []);
+	});
 	const choice = body.tool_choice;
 	if (choice === 'required') {
 		if (functions.length === 0) return null;
 	} else if (isJsonObject(choice) && choice.type === 'function') {
-		if (!functions.some((tool: unknown) => isJsonObject(tool) && tool.name === choice.name)) return null;
+		const target = isJsonObject(choice.function) ? choice.function : choice;
+		const name = target.name ?? choice.name;
+		const namespace = target.namespace ?? choice.namespace ?? '';
+		if (!functions.some((tool) => tool.name === name && tool.namespace === namespace)) return null;
 	} else if (choice != null && choice !== 'auto' && choice !== 'none') {
 		return null;
 	}

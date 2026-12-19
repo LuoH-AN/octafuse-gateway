@@ -2,8 +2,10 @@ import {
 	argumentsObject,
 	object,
 	objects,
+	signedAnthropicThinking,
 	string,
 	TextProtocolError,
+	toolCallExtraContent,
 	type JsonObject,
 	type TextProtocol,
 } from './request';
@@ -19,8 +21,10 @@ import {
 	type TextFinish,
 	type TextUsage,
 } from './response';
+import { encodeResponsesOutput } from './responses';
+import { ResponsesStreamWriter } from './responses-stream';
 
-type ToolDelta = { id: string; name: string; args: string; signature?: string };
+type ToolDelta = { id: string; name: string; args: string; signature?: string; anthropicThinking?: JsonObject[] };
 /** Per-response state: text is streamed immediately; JSON tool arguments are buffered for Gemini. */
 export class TextStreamConverter {
 	private id = `gateway_${crypto.randomUUID()}`;
@@ -30,15 +34,21 @@ export class TextStreamConverter {
 	private finish: TextFinish = 'stop';
 	private usage = emptyTextUsage();
 	private tools = new Map<number, ToolDelta>();
+	private anthropicThinkingBlock?: JsonObject;
+	private readonly anthropicThinking: JsonObject[] = [];
 	private blockIndex = -1;
 	private activeBlock: 'text' | 'thinking' | null = null;
 	private created = Math.floor(Date.now() / 1000);
+	private readonly responses: ResponsesStreamWriter | undefined;
 	constructor(
 		private from: TextProtocol,
 		private to: TextProtocol,
 		private model: string,
-		private includeUsage: boolean
-	) {}
+		private includeUsage: boolean,
+		responsesRequest?: JsonObject,
+	) {
+		if (responsesRequest) this.responses = new ResponsesStreamWriter({ model, request: responsesRequest });
+	}
 
 	private frame(payload: JsonObject, event?: string): string {
 		return `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(payload)}\n\n`;
@@ -69,6 +79,7 @@ export class TextStreamConverter {
 	private begin(): string[] {
 		if (this.started) return [];
 		this.started = true;
+		if (this.responses) return this.responses.begin();
 		if (this.to === 'openai') return [this.chat({ role: 'assistant' })];
 		if (this.to === 'anthropic')
 			return [
@@ -101,6 +112,7 @@ export class TextStreamConverter {
 	private text(text: string, thinking = false): string[] {
 		if (!text) return [];
 		const out = this.begin();
+		if (this.responses) return [...out, ...this.responses.write(text, thinking)];
 		if (this.to === 'openai')
 			return [...out, this.chat({ [thinking ? 'reasoning_content' : 'content']: text })];
 		if (this.to === 'gemini')
@@ -145,8 +157,9 @@ export class TextStreamConverter {
 		if (delta.name) tool.name += delta.name;
 		if (delta.args) tool.args += delta.args;
 		if (delta.signature) tool.signature = delta.signature;
+		if (delta.anthropicThinking) tool.anthropicThinking = delta.anthropicThinking;
 		this.tools.set(index, tool);
-		if (this.to === 'openai')
+		if (this.to === 'openai' && !this.responses)
 			out.push(
 				this.chat({
 					tool_calls: [
@@ -157,9 +170,7 @@ export class TextStreamConverter {
 								...(delta.name ? { name: delta.name } : {}),
 								...(delta.args ? { arguments: delta.args } : {}),
 							},
-							...(delta.signature
-								? { extra_content: { google: { thought_signature: delta.signature } } }
-								: {}),
+							...toolCallExtraContent(delta.signature, delta.anthropicThinking),
 						},
 					],
 				})
@@ -218,20 +229,34 @@ export class TextStreamConverter {
 							args: Object.keys(object(block.input)).length ? JSON.stringify(block.input) : '',
 							signature:
 								string(object(object(block.extra_content).google).thought_signature) || undefined,
+							anthropicThinking: this.anthropicThinking.length ? this.anthropicThinking.splice(0) : undefined,
 						})
 					);
 				else if (block.type === 'text') out.push(...this.text(string(block.text)));
-				else if (block.type === 'thinking') out.push(...this.text(string(block.thinking), true));
-				else if (block.type !== 'redacted_thinking')
+				else if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+					if (this.to === 'openai') this.anthropicThinkingBlock = { ...block };
+					if (block.type === 'thinking') out.push(...this.text(string(block.thinking), true));
+				} else
 					throw new TextProtocolError(`Unsupported stream content block ${block.type}`);
 			} else if (payload.type === 'content_block_delta') {
 				const d = object(payload.delta);
 				if (d.type === 'text_delta') out.push(...this.text(string(d.text)));
-				else if (d.type === 'thinking_delta') out.push(...this.text(string(d.thinking), true));
+				else if (d.type === 'thinking_delta') {
+					if (this.anthropicThinkingBlock)
+						this.anthropicThinkingBlock.thinking = string(this.anthropicThinkingBlock.thinking) + string(d.thinking);
+					out.push(...this.text(string(d.thinking), true));
+				}
 				else if (d.type === 'input_json_delta')
 					out.push(...this.tool(index, { args: string(d.partial_json) }));
-				else if (d.type !== 'signature_delta')
+				else if (d.type === 'signature_delta') {
+					if (this.anthropicThinkingBlock)
+						this.anthropicThinkingBlock.signature = string(this.anthropicThinkingBlock.signature) + string(d.signature);
+				} else
 					throw new TextProtocolError(`Unsupported stream delta ${d.type}`);
+			} else if (payload.type === 'content_block_stop' && this.anthropicThinkingBlock) {
+				const signed = signedAnthropicThinking(this.anthropicThinkingBlock);
+				if (signed) this.anthropicThinking.push(signed);
+				this.anthropicThinkingBlock = undefined;
 			} else if (payload.type === 'message_delta') {
 				if (payload.usage)
 					this.usage = decodeTextUsage('anthropic', object(payload.usage), this.usage);
@@ -247,7 +272,10 @@ export class TextStreamConverter {
 			for (const c of objects(payload.candidates)) {
 				if ((c.index ?? 0) !== 0)
 					throw new TextProtocolError('Multiple stream candidates are not supported');
-				for (const part of objects(object(c.content).parts)) {
+				const parts = object(c.content).parts;
+				for (const rawPart of Array.isArray(parts) ? parts : []) {
+					const part = object(rawPart);
+					if (part === rawPart && Object.keys(part).length === 0) continue;
 					if (typeof part.text === 'string')
 						out.push(...this.text(part.text, part.thought === true));
 					else if (part.functionCall) {
@@ -282,7 +310,11 @@ export class TextStreamConverter {
 		// Validate even when forwarding deltas to OpenAI: partial JSON must not end as success.
 		const calls = [...this.tools.values()].map((t) => ({ ...t, input: argumentsObject(t.args) }));
 		const out = this.begin();
-		if (this.to === 'anthropic') {
+		if (this.responses) {
+			out.push(...this.responses.finalize(this.finish, this.usage, calls.map((t) => ({
+				type: 'call', id: t.id, name: t.name, args: t.input, signature: t.signature, anthropicThinking: t.anthropicThinking,
+			}))));
+		} else if (this.to === 'anthropic') {
 			out.push(...this.closeBlock());
 			for (const t of calls) {
 				const index = ++this.blockIndex;
@@ -356,6 +388,7 @@ export class TextStreamConverter {
 	fail(message: string): string[] {
 		if (this.ended) return [];
 		this.ended = true;
+		if (this.responses) return [this.responses.fail(message)];
 		return [
 			this.frame(
 				textErrorPayload(this.to, message, 502),
@@ -379,7 +412,7 @@ export async function convertTextHttpResponse(
 	response: Response,
 	from: TextProtocol,
 	to: TextProtocol,
-	options: { model: string; includeUsage?: boolean }
+	options: { model: string; includeUsage?: boolean; responsesRequest?: JsonObject }
 ): Promise<{ response: Response; completion: Promise<string | null> }> {
 	if (!response.ok) {
 		let payload: JsonObject = {};
@@ -403,8 +436,11 @@ export async function convertTextHttpResponse(
 	if (!(response.headers.get('content-type') ?? '').includes('text/event-stream')) {
 		try {
 			const decoded = decodeTextResponse(from, object(await response.json()), options.model);
+			const payload = options.responsesRequest
+				? encodeResponsesOutput(decoded, { model: options.model, request: options.responsesRequest })
+				: encodeTextResponse(to, decoded);
 			return {
-				response: new Response(JSON.stringify(encodeTextResponse(to, decoded)), {
+				response: new Response(JSON.stringify(payload), {
 					status: response.status,
 					headers: rewrappedHeaders(response.headers, false),
 				}),
@@ -421,7 +457,7 @@ export async function convertTextHttpResponse(
 			};
 		}
 	}
-	const converter = new TextStreamConverter(from, to, options.model, options.includeUsage === true);
+	const converter = new TextStreamConverter(from, to, options.model, options.includeUsage === true, options.responsesRequest);
 	const encoder = new TextEncoder();
 	const decoder = new TextDecoder();
 	const reader = response.body!.getReader();

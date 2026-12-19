@@ -1,6 +1,8 @@
 import {
 	argumentsObject,
 	object,
+	signedAnthropicThinking,
+	toolCallExtraContent,
 	objects,
 	string,
 	TextProtocolError,
@@ -52,13 +54,14 @@ export function decodeTextUsage(
 			raw.cache_creation_input_tokens == null
 				? previous.cacheWrite
 				: count(raw.cache_creation_input_tokens);
+		const thinking = object(raw.output_tokens_details).thinking_tokens;
 		return {
 			input:
 				raw.input_tokens == null ? previous.input : count(raw.input_tokens) + cached + cacheWrite,
 			output: raw.output_tokens == null ? previous.output : count(raw.output_tokens),
 			cached,
 			cacheWrite,
-			reasoning: 0,
+			reasoning: thinking == null ? previous.reasoning : count(thinking),
 		};
 	}
 	const reasoning = count(raw.thoughtsTokenCount ?? raw.thinkingTokenCount);
@@ -170,9 +173,14 @@ export function decodeTextResponse(
 	} else if (protocol === 'anthropic') {
 		if (!Array.isArray(body.content))
 			throw new TextProtocolError('Expected Anthropic response content');
+		const thinkingBlocks: JsonObject[] = [];
 		for (const p of objects(body.content)) {
 			if (p.type === 'text') parts.push({ type: 'text', text: string(p.text) });
-			else if (p.type === 'thinking') parts.push({ type: 'thinking', text: string(p.thinking) });
+			else if (p.type === 'thinking' || p.type === 'redacted_thinking') {
+				const signed = signedAnthropicThinking(p);
+				if (signed) thinkingBlocks.push(signed);
+				if (p.type === 'thinking') parts.push({ type: 'thinking', text: string(p.thinking) });
+			}
 			else if (p.type === 'tool_use')
 				parts.push({
 					type: 'call',
@@ -180,8 +188,9 @@ export function decodeTextResponse(
 					name: string(p.name),
 					args: argumentsObject(p.input),
 					signature: string(object(object(p.extra_content).google).thought_signature) || undefined,
+					...(thinkingBlocks.length ? { anthropicThinking: thinkingBlocks.splice(0) } : {}),
 				});
-			else if (p.type !== 'redacted_thinking')
+			else
 				throw new TextProtocolError(`Unsupported upstream content block ${p.type}`);
 		}
 		finish = body.stop_reason;
@@ -240,9 +249,7 @@ export function encodeTextResponse(protocol: TextProtocol, response: TextRespons
 							id: p.id,
 							type: 'function',
 							function: { name: p.name, arguments: JSON.stringify(p.args) },
-							...(p.signature
-								? { extra_content: { google: { thought_signature: p.signature } } }
-								: {}),
+							...toolCallExtraContent(p.signature, p.anthropicThinking),
 						},
 				  ]
 				: []

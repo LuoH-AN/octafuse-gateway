@@ -1658,6 +1658,7 @@
 				"volcengine-image": "Volcengine Seedream 이미지 생성",
 				"gemini-image": "Gemini 공식 이미지 생성",
 				"openai-chat-to-anthropic": "OpenAI Chat → Anthropic Messages",
+				"openai-responses-to-gemini": "OpenAI Responses → Gemini",
 				"openai-chat-to-gemini": "OpenAI Chat → Gemini",
 				"anthropic-to-openai-chat": "Anthropic Messages → OpenAI Chat",
 				"anthropic-to-gemini": "Anthropic Messages → Gemini",
@@ -1843,7 +1844,13 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
+					]
+				},
+				"openai-responses-to-gemini": {
+					"purpose": "Responses 텍스트 요청과 함수 도구를 Gemini 형식으로 변환합니다.",
+					"mapping": [
+						"JSON, SSE, 함수 후속 호출을 지원합니다. 후속 호출에는 전체 대화 기록과 store=false가 필요합니다."
 					]
 				},
 				"openai-chat-to-gemini": {
@@ -1852,7 +1859,7 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
 					]
 				},
 				"anthropic-to-openai-chat": {
@@ -1861,7 +1868,7 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
 					]
 				},
 				"anthropic-to-gemini": {
@@ -1870,7 +1877,7 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
 					]
 				},
 				"gemini-to-openai-chat": {
@@ -1879,7 +1886,7 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
 					]
 				},
 				"gemini-to-anthropic": {
@@ -1888,7 +1895,7 @@
 						"시스템 지시, 함수 정의, 도구 호출과 결과, 이미지 및 공통 생성 매개변수를 변환합니다.",
 						"텍스트와 추론은 즉시 전송하며 Gemini와 Anthropic 도구 인수는 완전한 JSON이 된 후 전송합니다.",
 						"경로의 사용자 지정 본문은 업스트림 형식을 사용합니다. 다른 공급자의 추론 서명과 캐시 제어는 재전송하지 않습니다. 내장 도구, 여러 후보 및 지원하지 않는 미디어는 400을 반환합니다.",
-						"Gemini 이미지 입력에는 base64 data URL을 사용하세요. OpenAI Responses에는 별도의 통과 경로가 필요합니다."
+						"Gemini 이미지 입력에는 base64 data URL을 사용하세요."
 					]
 				}
 			},

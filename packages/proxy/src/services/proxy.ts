@@ -6,7 +6,7 @@ import type { GatewayRepositories } from "@octafuse/core";
 import type { RouteResult } from "./model-router";
 import { dispatchOpenAiRoute } from "./egress/openai-driver";
 import { dispatchOpenAiResponsesRoute } from "./egress/openai-responses-driver";
-import { isTextConversionAdapter } from '@octafuse/core/adapters/registry';
+import { isResponsesConversionAdapter, isTextConversionAdapter } from '@octafuse/core/adapters/registry';
 import { dispatchTextConversion } from './egress/text-conversion-driver';
 import {
 	loadFirstEventTimeoutConfig,
@@ -249,7 +249,9 @@ export async function proxyResponses(
 			attempt?: RequestTimingAttempt,
 			context?: DispatchAttemptContext
 		) =>
-			dispatchOpenAiResponsesRoute(route, body, signal, timing, attempt, textStreamDispatchOptions(firstEvent, route.routeGroup, options, context)),
+			isResponsesConversionAdapter(route.adapter)
+				? dispatchTextConversion(route, 'responses', body, body.stream === true, signal, timing, attempt, textStreamDispatchOptions(firstEvent, route.routeGroup, options, context))
+				: dispatchOpenAiResponsesRoute(route, body, signal, timing, attempt, textStreamDispatchOptions(firstEvent, route.routeGroup, options, context)),
 		requestSignal,
 		options
 	);
