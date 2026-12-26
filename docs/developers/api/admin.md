@@ -11,17 +11,19 @@
 
 外部系统在请求头中携带具名 Admin API Key：
 
-```bash
+```http
 Authorization: Bearer sk-admin-<64 hex characters>
 ```
 
-浏览器登录会创建数据库 Session，并通过 `admin_session` Cookie 识别为控制台超管（`console:<username>`，拥有全部权限）或 RBAC 员工账号（`employee:<id>`，按所属角色授权）。集成密钥管理（`/admin/access-keys/*`）与 RBAC 管理（`/admin/rbac/*`）仅限浏览器会话访问，其中具备 `admin_keys.read` / `admin_keys.write` 的会话可在自身权限范围内查看或管理集成密钥。
+浏览器登录会创建数据库 Session，并通过 `admin_session` Cookie 识别为控制台超管（`console:<username>`，拥有全部权限）或 RBAC 员工账号（`employee:<id>`，按所属角色授权）。集成密钥管理（`/admin/access-keys/*`）与 RBAC 管理（`/admin/rbac/*`）仅限浏览器会话访问：具备 `admin_keys.read` / `admin_keys.write` 的员工（含内置 `administrator`）仅可创建、查看与管理归属自己的集成密钥；环境变量超管可查看全部密钥（含归属与明文），对他人创建的密钥仅允许查看与切换状态，存量密钥默认归属环境变量超管。
 
 集成密钥（Integration Keys）在后台 **系统 → 集成密钥（Integration Keys）** 创建。每个外部集成应使用独立、最小权限 Key；Key 主体记录为 `admin_key:<id>`。权限按功能分只读和读写两档：`dashboard.read`、`users.*`、`user_keys.*`、`providers.*`、`models.*`、`routes.*`、`config.*`、`rest.*`、`mcp.*`、`analytics.models.read`、`analytics.providers.read`、`analytics.users.read`、`analytics.reliability.read`、`logs.read`、`audit.read`。`*.write` 自动包含对应 `*.read`。调试台使用 `routes.write`，维护模式使用 `config.read` / `config.write`，OAuth 应用与同意页使用 `mcp.read` / `mcp.write`。业务 API Key 随 `user_keys.read` 返回明文。四个含敏感字段模块的明文查看权限各自独立且不随 write 自动授予：供应商 API Key 需 `providers.secrets.read`（并要求 `providers.read`）、REST 引擎密钥需 `rest.secrets.read`（`GET /admin/rest-services` 要求 `rest.read`，`GET /admin/config` 中 `*_CATALOG` 也受该权限保护）、MCP 上游地址与鉴权头需 `mcp.secrets.read`（并要求 `mcp.read`）、敏感系统配置需 `config.secrets.read`（`GET /admin/config` 要求 `config.read`，非 `*_CATALOG` 敏感键受该权限保护）；`*` 代表全部可委派业务权限，不包含集成密钥、RBAC 或 Session 管理。
 
 升级迁移会把非空 `system_config.MASTER_KEY` 原值复制为普通全权限 Key `legacy-master`，确保旧调用方继续工作；随后的迁移会删除该配置行。新认证只读取 `admin_api_keys`。请在稳定后为外部系统创建具名 Key，并轮换或吊销 `legacy-master`。
 
-无效或已吊销 Key 返回 `401`；权限不足返回 `403`（`code: "ADMIN_PERMISSION_DENIED"`）。任何 Bearer Key（包括 `*`）均不能访问 `/admin/access-keys/*` 与 `/admin/rbac/*`。
+无效或已吊销 Key（以及归属员工已停用的 Key）返回 `401`；权限不足返回 `403`（`code: "ADMIN_PERMISSION_DENIED"`）。归属员工的集成密钥在运行时还会按「密钥权限 ∩ 归属员工角色权限」收敛。停用员工立即生效；角色权限变更按[权限缓存](../reference/admin-rbac-implementation.md)生效，多实例部署下其他实例可能暂时沿用旧权限。任何 Bearer Key（包括 `*`）均不能访问 `/admin/access-keys/*` 与 `/admin/rbac/*`。
+
+集成密钥的「最近使用」（Last used，`last_used_at`）记录的是最近一次写入的鉴权时间。首次通过身份验证时写入，之后同一把密钥距上次写入不足 60 秒时跳过更新，因此显示时间可能早于实际的最后一次调用。同一进程内已有更新在执行时，并发请求也会跳过这次写入。每次请求仍会校验密钥状态，员工名下的密钥还会校验归属员工状态。
 
 登录成功 / 失败、登出与 `401` 未认证不落库，而是以结构化 JSON 写入日志流（Cloudflare Logs / 容器 stdout），`event` 取值 `admin.auth.login`、`admin.auth.login_failed`、`admin.auth.logout`、`admin.auth.unauthorized`，附带 `client_ip`、`user_agent`，Bearer 场景另附 `key_prefix`（前 12 位）。请在日志平台按 `event` 建立告警规则（例如同一 IP 的 `admin.auth.login_failed` 频次）。
 
@@ -235,7 +237,7 @@ Authorization: Bearer sk-admin-<64 hex characters>
 
 ### `GET /admin/users/:id`
 
-用户详情（`getUserInfo`：含预算列、外部身份、`charged_cost_factors` 对象或 `null`、`rate_limit` 等；周期型预算可能触发懒重置）。**不含**密钥列表；枚举密钥请用 **`GET /admin/users/:id/keys`**。用户列表行（`GET /admin/users`）含 **`active_keys_count`**、**`keys_count`**，以及与详情相同的 **`rate_limit`** 与 `charged_cost_factors`（对象或 `null`）。
+返回用户详情，含预算列、外部身份、`charged_cost_factors` 对象或 `null`、`rate_limit` 等。周期额度到期时，查询会触发懒重置。**不含**密钥列表；枚举密钥请用 **`GET /admin/users/:id/keys`**。用户列表行（`GET /admin/users`）含 **`active_keys_count`**、**`keys_count`**，以及与详情相同的 **`rate_limit`** 与 `charged_cost_factors`（对象或 `null`）。
 
 ### `GET /admin/users/:id/display-discounts`
 
@@ -717,6 +719,8 @@ curl "http://localhost:8789/api/admin/keys/uuid-here/logs?page=1&page_size=10" \
 
 **管理端基础数据**（Console Session 或具有对应权限的 `Authorization: Bearer <ADMIN_API_KEY>`，响应多为 `{ success, data, count? }`）：**`/admin/keys`**（上文用户 Key）与下列 Catalog API。
 
+<a id="providers"></a>
+
 ### Providers（`/admin/providers`）
 
 一个 Provider = **一把** `api_key` + **`status`**（`active` \| `disabled`）+ **`kind`**。**无** `/admin/providers/:id/keys*` 子资源（迁移 0015 已删除 `provider_api_keys`）。
@@ -732,10 +736,12 @@ curl "http://localhost:8789/api/admin/keys/uuid-here/logs?page=1&page_size=10" \
 | DELETE | `/admin/providers/:id` | 删除；仍被 `model_routes` 引用时返回 **409**，须先删除或改绑对应 Target |
 | GET | `/admin/providers/:id/api-key` | **揭示明文** `api_key`（`{ success, data: { api_key } }`） |
 | GET | `/admin/providers/:id/quota` | 用该账号现有 `api_key` 实时查询额度。权限是 `providers.read`，响应不含密钥。不支持的 `kind`、空密钥或导入占位密钥返回 **400**。上游非 2xx 或响应无法解析返回 **502**（`message` 只有状态码，没有响应体）。超时返回 **504** |
-| GET / POST | `/admin/providers/sync/diff`、`/sync/apply` | 与官方模板同步：`diff` 只读，只比对端点；`note` 不参与。差异只在管理员手动检查时计算，列表接口不带 |
-| GET / POST | `/admin/providers/import/catalog`、`/import` | 静态模板导入（占位 key，须手动替换）。写入 `kind =` 模板英文名；`name` 按 `locale`（`zh` 中文，`ja` 日文，`ko` 韩文，其余英文）；介绍不入库。仅同一 `kind` 下同名才追加 `(2)` 后缀 |
+| GET / POST | `/admin/providers/sync/diff`、`/sync/apply` | [与官方模板同步](../reference/provider-import-presets.md#与官方模板同步)时按协议比较端点、逐项比较预设请求头。手动检查只读，确认后按所选字段更新 |
+| GET / POST | `/admin/providers/import/catalog`、`/import` | 目录摘要包含可选的[预设请求头](../reference/provider-import-presets.md#预设请求头)，导入时写入 `custom_params`。占位密钥须手动替换。`kind` 为模板英文名，`name` 按 `locale`（`zh` 中文，`ja` 日文，`ko` 韩文，其余英文）。介绍不入库，仅同一 `kind` 下同名才追加 `(2)` 后缀 |
 
 **`custom_params`（Provider 级默认参数下界）**：JSON 对象，按**上游协议**分组，形如 `{ "openai": { "headers": {...}, "body": {...} }, "gemini": { "body": {...} } }`；协议 key 须为已支持的上游协议（`openai` / `anthropic` / `gemini` / `dashscope` / `minimax` / `volcengine` / `elevenlabs`），非法 key 返回 **400**。单个分组内的 `headers` / `body` 形状与 Route 级 `custom_params` 信封里的同名字段一致（受保护头不可配置，返回 **400**）；但 Provider 层**没有** `force_override`（该字段仍只属于 Route）。运行时该 Provider 下每条 Route 按自身 `upstream_protocol` 取出对应分组，与 Route 自己的 `custom_params` 合并为一份有效参数后再发往上游：headers 优先级为「协议默认头 < Provider < Route < 客户端（Route 未开 `force_override.headers` 时）」，body 优先级为「适配器默认 < Provider < Route < 客户端同名字段（Route 未开 `force_override.body` 时）」；**Route 打开 `force_override.body` 后，整份合并后的有效 body（含其中的 Provider 默认值）一起强制覆盖客户端**，不是只强制 Route 自己配置的字段。Provider 未配置该协议或该字段为空时行为与改造前完全一致。原生透传入口（DashScope / MiniMax / ElevenLabs / Volcengine 的直连路径）不合并 body 默认值（只替换 `model`），但仍会合并 headers。序列化后超过 32KB 返回 **400**。
+
+供应商和路由的请求头取值支持 [`{{session_id}}`](user.md#session-header)。调试台（Playground）预览和快速测试按模拟请求体解析，按当前管理员身份区分自动推算的会话 ID，不读取外层管理请求的会话头。
 
 `GET /admin/providers/:id/quota` 的 `data` 是归一化快照，不保存。请求发往与该 `kind` 默认域名同一注册域的 https origin；保存的 Endpoint 若换了注册域，则回退默认 origin。
 
@@ -819,6 +825,7 @@ curl "http://localhost:8789/api/admin/keys/uuid-here/logs?page=1&page_size=10" \
   - **`custom_params`**：JSON 对象，落库为信封 `{ headers, body, force_override }`。`headers`（字符串键值）注入上游 HTTP 头、**不**进入请求体；`body` 为请求体默认值；`force_override.headers` / `force_override.body` 仅在为 true 时写入，分别决定该侧是否路由覆盖客户端。`Authorization` / `Content-Type` / hop-by-hop 等受保护头不可配置（**400**）。仍接受旧扁平对象（顶层除 `headers` 外即请求体，两侧强制覆盖视为关），保存时规范成信封。语义见用户 API [Route 默认参数合并](user.md#route-默认参数合并)。
   - **`GET` 响应**：除 Target 字段外包含 `route_pool_id` 与 `surfaces`（JSON 数组字符串），用于还原 Surface → Pool → Target 拓扑。
 - **`GET /admin/routes/options`**：返回路由编辑弹窗所需的 `models`、`providers` 与 `globalRouteStrategy`（需 `routes.read`）。其中每个供应商附带已配置的协议能力 `capabilities`，并按 `providers.kind` 从官网 `/api/catalog/provider-models`（经 `catalog-loader` 内存缓存）匹配并可选附带 `catalog_models` 上游模型候选列表；官网目录暂不可用或未收录该类型时省略 `catalog_models`，前端保持纯手工输入，不阻塞路由编辑。
+  - `providers[].has_api_key` 表示供应商的 `api_key` 是否非空。本层策略预览据此排除空密钥供应商。与代理服务一致，导入占位密钥也算非空。该字段不验证密钥有效性，响应不含密钥原文或脱敏值。
 - **`PATCH /admin/routes/pools/:poolId`**：设置当前 Pool 的策略与按层覆盖。body 示例：
 
 ```json

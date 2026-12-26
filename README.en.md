@@ -18,8 +18,8 @@
   <p>
     <a href="https://octafuse.dev/en/">Website</a> ·
     <a href="https://octafuse.dev/en/docs/quick-start/">Quick Start</a> ·
-    <a href="https://octafuse.dev/en/catalog/providers/">Providers Catalog (93+)</a> ·
-    <a href="https://octafuse.dev/en/catalog/models/">Models Catalog (208+)</a> ·
+    <a href="https://octafuse.dev/en/catalog/providers/">Providers Catalog</a> ·
+    <a href="https://octafuse.dev/en/catalog/models/">Models Catalog</a> ·
     <a href="https://octafuse.dev/en/updates/">Releases</a>
   </p>
 
@@ -28,7 +28,9 @@
   </p>
 </div>
 
-![OctaFuse route topology and multi-protocol surfaces overview](./docs/assets/screenshots/routes-overview.webp)
+<p align="center">
+  <img src="./docs/assets/brand/gateway-flow-en.svg" width="728" alt="Agents and business apps call models and tools through OctaFuse. The gateway tracks usage per user and records list price, upstream cost and user charges separately." />
+</p>
 
 > **Open to contributions**: Start with code, testing, docs, or catalog presets. Full-time / part-time core collaborators are also welcome — see [Join Us →](./JOIN_US.md)
 
@@ -42,7 +44,7 @@
 
 ## Core Capabilities
 
-- **Multi-Protocol & Multimodal Gateway**: Supports OpenAI (Chat / Responses / Images / Audio / Embeddings), Anthropic, Gemini, plus native DashScope, MiniMax, Volcengine Ark, and ElevenLabs protocols with cross-protocol adaptation. Sync [93+ Providers](https://octafuse.dev/en/catalog/providers/) and [208+ Models](https://octafuse.dev/en/catalog/models/) directly from the Website catalog with automatic exchange-rate conversion and deterministic geometric icons for custom providers. [Capabilities & boundaries →](https://octafuse.dev/en/docs/capabilities/)
+- **Multi-Protocol & Multimodal Gateway**: Supports OpenAI (Chat / Responses / Images / Audio / Embeddings), Anthropic, Gemini, plus native DashScope, MiniMax, Volcengine Ark, and ElevenLabs protocols with cross-protocol adaptation. Sync [providers](https://octafuse.dev/en/catalog/providers/) and [models](https://octafuse.dev/en/catalog/models/) directly from the Website catalog with automatic exchange-rate conversion and deterministic geometric icons for custom providers. [Capabilities & boundaries →](https://octafuse.dev/en/docs/capabilities/)
 - **Agent Tools & MCP Aggregation**: Expose web search, web fetch, deep search, and AI-content detection via `/v1/tools/*`, and aggregate remote Streamable HTTP MCP servers with tool review at `/mcp`. Built-in OAuth 2.0 authorization server with presets for Claude Code, Cursor, VS Code, and Codex. [Tools, MCP & OAuth guides →](https://octafuse.dev/en/docs/guides/mcp/)
 - **Fine-Grained Routing & High Availability**: Configure per-surface route pools with four strategies—including **Prompt Cache affinity (`hash_affinity`)**, weighted random, priority weights, and round robin—paired with tiered failover, circuit breaking, sticky bindings, and provider/route default parameters. [Routing & failover guide →](https://octafuse.dev/en/docs/guides/routing/)
 - **Three-Ledger Billing & Multi-Tenant Governance**: Isolate tenants by External System, User, and API Key with recurring subscription quotas plus permanent top-up balances. Every request records **catalog price, provider cost, and user charge** separately, with time-of-day multipliers, user model factors, and rate limits. [Billing & quota guide →](https://octafuse.dev/en/docs/guides/billing/)
@@ -58,6 +60,10 @@
 | **Live Website Catalog** | Provider and model templates live in `octafuse.dev` with exchange-rate sync, decoupled from releases | Staying current on new models and regional endpoints without upgrading Gateway first |
 
 ## Admin Console Preview
+
+### Route topology and protocol endpoints
+
+![OctaFuse route topology and multi-protocol surfaces overview](./docs/assets/screenshots/routes-overview.webp)
 
 ### Live Dashboard: Traffic, Success Rate, Latency & Cost
 
@@ -122,7 +128,7 @@ npm run bootstrap:cloudflare
 
 ## Documentation
 
-Day-to-day guides, deployment tutorials, and model specs live on [octafuse.dev](https://octafuse.dev/en/docs/); repository docs focus on development, internal APIs, and migrations:
+See [octafuse.dev](https://octafuse.dev/en/docs/) for product guides and deployment tutorials. To run this checkout, start with the [repository quickstart](./docs/users/quickstart.md). API contracts, operations and migrations are documented alongside each release.
 
 | Goal | Link |
 |---|---|

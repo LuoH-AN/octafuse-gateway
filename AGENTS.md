@@ -25,10 +25,12 @@ npm run test:gateway:postgres-smoke
 - 平时不要新增 `.changeset/*.md`。用户可见变更写根目录 `CHANGELOG.md` 开头的 `## Unreleased`。只有明确做发版准备时，才根据 Unreleased 生成 changeset，并从 `CHANGELOG.md` 删掉 Unreleased。
 - 改中文用户文档时遵守 [.cursor/rules/chinese-documentation-terminology.mdc](.cursor/rules/chinese-documentation-terminology.mdc)：正文用中文，英文 UI 名在首次出现时括注，配置 ID、API 路径、字段名保持代码格式。
 - 管理后台的目录、命令、国际化和 Docker 构建陷阱见 [packages/admin/AGENTS.md](packages/admin/AGENTS.md)。
+- 技术改动按 [文档分工](docs/CONVENTIONS.md#11-与官网仓库的关系)同步更新主文档，运行 `npm run test:docs`。发版时按[官网影响检查](docs/maintainers/release-versioning.md#官网文档影响检查)列出受影响的双语指南、示例与截图。
 
 ## 边界
 
 - 不要提交 `.env`、密钥或生产主密钥。
+- MySQL 迁移中新建表须显式声明 `DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`，字段不单独指定排序规则。
 - 门户私有的 key 分类（例如 `metadata.soloent_kind`）由门户写入和解释。不要写进 Gateway 文档，也不要让代理服务解释这些键。
 - 历史发布说明、迁移 runbook、`CHANGELOG.md` 里的旧事实不要改写成当前版本的语义。
 

@@ -160,11 +160,15 @@ Compose 命令、预构建镜像、端口映射与 migrate profile 见 **[docker
 
 ## 8. 目录模板与单测
 
-供应商和模型导入模板在并列仓库 `octafuse-website` 的 `catalog/`。计费、导入和生图文档测试直接读取这份模板。把官网仓库克隆到 Gateway 仓库的上一级；目录不在该位置时，设置 `OCTAFUSE_WEBSITE_ROOT` 指向官网仓库根目录。
+供应商和模型导入模板在并列仓库 `octafuse-website` 的 `catalog/`。改动模板或导入规则后，在 Gateway 运行 `npm run check:website-catalog` 核对兼容性。官网仓库不在同级目录时，设置 `OCTAFUSE_WEBSITE_ROOT` 指向官网仓库根目录。`npm run test:unit` 和 `npm run test:docs` 均可独立运行。
 
 `npm run test:unit` 依次运行部署脚本、文档、数据库脚本和关键写入路径测试，再运行四个工作区的单测。单独测试代理服务可执行 `npm run test:unit -w @octafuse/proxy`。
 
 各工作区的 `package.json` 通过 `test:unit` 脚本指定 `*.test.ts` 的范围。Core、Proxy 和 Tool Engines 搜索 `src/`，Admin 搜索 `app/`、`components/`、`lib/` 和 `runtime/`。新增源码根目录时同步更新对应脚本。
+
+### 更新 README 的网关动图
+
+登录页的网关图、示例账单或翻译变动后，在装有 Chrome 的开发机上用 `npm run dev:admin:node` 启动 Admin（localhost:8789），再在仓库根目录另开终端运行 `npm run docs:gateway-flow`。脚本只读取登录页演示，按一轮示例调用生成 `docs/assets/brand/gateway-flow-{zh,en,ja,ko}.svg`。脚本逐笔核对累计用量和三账本金额，动图在最后一笔结算后淡出再重播。四版 README 直接引用这些文件。官网首页使用其中的中英文版本，同步方法见官网仓库 README 的「品牌资源」。
 
 ## 9. 冒烟脚本
 

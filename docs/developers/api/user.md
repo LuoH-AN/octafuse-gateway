@@ -255,14 +255,7 @@ curl http://localhost:8787/v1/responses \
 
 Anthropic 兼容入口，支持 `messages` 与流式。正式路径只有 `POST /v1/messages`。
 
-另外两条路径是给 SoloEnt Agent 历史版本用的临时别名，不是公开接口，后续要删：
-
-| 路径 | 只服务 |
-|------|--------|
-| `POST /messages` | SoloEnt Agent 0.18.0–0.18.5，且登录态里的 Anthropic 地址不带 `/v1` |
-| `POST /v1/v1/messages` | SoloEnt Agent 0.17.x，且 2026-09-17 之后签发的登录态把 Anthropic 地址写成了 `{root}/v1` |
-
-0.18.6 起 SoloEnt Agent 用网关根地址自己拼 `/v1`，只请求 `POST /v1/messages`。等 0.17.x 与 0.18.0–0.18.5 退出、这些版本的插件 JWT（30 天）过期后，删除上述两条路径，以及 `isAnthropicMessagesPath` 里对应的别名判断。
+旧客户端可能漏拼或重复拼接 `/v1`。代理服务暂时兼容 `POST /messages` 和 `POST /v1/v1/messages`。新集成统一使用正式路径。待旧客户端退出且存量登录凭证过期后，再移除临时路由和 `isAnthropicMessagesPath` 中对应的判断。
 
 ### 请求
 
@@ -656,7 +649,6 @@ Authorization: Bearer <USER_API_KEY>
 {
   "query": "latest TypeScript release notes",
   "allowed_domains": ["typescriptlang.org"],
-  "blocked_domains": [],
   "count": 8
 }
 ```
@@ -664,7 +656,7 @@ Authorization: Bearer <USER_API_KEY>
 | 字段 | 说明 |
 |------|------|
 | `query` | 必填；至少 2 个字符 |
-| `allowed_domains` / `blocked_domains` | 可选；**不可同时**提供 |
+| `allowed_domains` / `blocked_domains` | 可选，两个列表不能同时非空 |
 | `count` | 可选；1–10，默认 8 |
 
 ### 行为
@@ -957,7 +949,7 @@ Authorization: Bearer <USER_API_KEY>
 
 ## Images（图片生成 / 编辑）
 
-> 入口与路由、模型目录与单价、计费与验收见总入口；各厂商的参数规则见其中链接的厂商文档：[文生图模型（Image Models）](../reference/image-models.md)。
+> 入口与路由、目录导入、计费与验收见总入口；各厂商的参数规则见其中链接的厂商文档：[文生图模型（Image Models）](../reference/image-models.md)。
 
 OpenAI 兼容 Images API，供桌面 Agent 的 `generate_image` 等工具调用。鉴权与 Chat 相同（用户 API Key）；模型须配置请求协议为 OpenAI 的路由（上游可以是 OpenAI 透传，也可以经 `volcengine-image`、`dashscope-image-*`、`minimax-image`、`gemini-image` 适配器转换）及有效的 `image_billing_mode`：`token` 模式需在 `pricing_profile.tiers` 配置 Image token 单价，`per_image` 模式需配置 `pricing_profile.image` 按张单价（见 Admin 模型页与 [文生图模型说明](../reference/image-models.md)）。
 
@@ -1148,6 +1140,23 @@ Content-Type: application/json
 ```
 
 请求/上游都是 `dashscope` + `audio.transcriptions.multimodal`，adapter 必须是 `passthrough`。网关只替换 `model` 为路由里的供应商模型名，返回上游原生 JSON（`output.text` / `usage.duration`）。契约见 [非实时语音识别](https://help.aliyun.com/zh/model-studio/non-real-time-speech-recognition-for-fun-asr-flash)。Qwen3-ASR 与 Qwen-Audio-3.0 同 URL、不同字段，转换链必须用对应 adapter。
+
+以下请求适用于 `qwen-audio-3.0-asr-flash` 的透传路由。将 `your-asr-model` 替换为网关模型 ID，音频地址换成上游可以访问的 WAV 文件。
+
+```bash
+curl -sS http://localhost:8787/dashscope/api/v1/services/aigc/multimodal-generation/generation \
+  -H "Authorization: Bearer sk-your-api-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "your-asr-model",
+    "input": {
+      "messages": [{"role": "user", "content": [
+        {"type": "input_audio", "input_audio": {"data": "https://example.com/sample.wav"}}
+      ]}]
+    },
+    "parameters": {"format": "wav", "language_hints": ["zh"]}
+  }'
+```
 
 ### DashScope 原生实时音频
 
@@ -1494,7 +1503,7 @@ LLM 及 token 模式的价格以每百万 token 为单位（per-million-token pr
 1. `custom_params.body`（旧扁平则去掉保留键 `headers` 后的其余键）
 2. 用户请求体
 
-信封 **`force_override.body`: true** 后，同名键改为路由覆盖客户端；只在一侧出现的键仍会保留（例如客户端的 `messages`）。**`force_override.headers`** 只作用于路由已配置的 HTTP 头，与请求体开关独立。
+启用 **`force_override.body`** 后，同名键改为路由覆盖客户端。只在一侧出现的键仍会保留（例如客户端的 `messages`）。**`force_override.headers`** 独立控制供应商与路由合并后的请求头。
 
 合并规则：
 
@@ -1533,9 +1542,34 @@ OpenAI 生图、语音合成和转写入口走转换适配器时，用户请求�
 
 则默认情况下最终上游请求中的 `temperature` 为 `0.2`（用户覆盖默认），`provider_options` 会保留。若该路由 `force_override.body` 为 true，则 `temperature` 为 `0.7`，`messages` 仍来自客户端。
 
-**`headers`** 是上游 **HTTP 头**，不是请求体字段：转发前会从 JSON 中剥离，并合并到出站请求头。仅处理路由里配置过的头名：默认客户端同名请求头优先；`force_override.headers` 为 true 后改为路由值优先。未在路由中配置的客户端头不会转发到上游。网关写入的鉴权头（`Authorization` / `x-api-key` / `x-goog-api-key`）、`Content-Type` 与 hop-by-hop 头不可被 `headers` 或客户端覆盖；其余键（如 `HTTP-Referer`、`anthropic-version`）可以追加或覆盖驱动默认值。`headers` 缺省或为 `{}` 时行为与改造前相同。
+网关在转发前从 JSON 中取出 **`headers`**，合并到上游 HTTP 请求头。网关先读取供应商对应协议的默认头，再用路由配置覆盖同名头。供应商已配置的头无需在路由中重复填写。
+
+客户端只能覆盖合并后已有的自定义请求头，头名匹配忽略大小写。默认客户端同名值优先。若路由开启 `force_override.headers`，则使用合并后的配置值。鉴权头（`Authorization`、`x-api-key`、`xi-api-key`、`x-goog-api-key`）、`Content-Type` 和逐跳头等受保护头由网关设置，不能通过自定义参数或客户端同名头覆盖。`HTTP-Referer`、`anthropic-version` 等非受保护头可按需配置。
 
 各厂商 `thinking` / `reasoning` / `reasoning_effort` 等字段的 JSON 形态见 **[渠道模型思考参数配置说明](../reference/provider-thinking-configs.md)**。在 Route 的 `custom_params.body` 中写入默认值后，客户端未传该字段时会合并进上游请求；未开启该侧强制覆盖时，客户端显式传入以客户端为准。
+
+### 会话请求头
+
+<a id="session-header"></a>
+
+从[供应商模板](../reference/provider-import-presets.md#预设请求头)导入下列供应商时，管理后台会自动填入会话头。已有账号可通过「同步」补齐，也可以在供应商或路由的自定义请求头中手动把整个值填成 `{{session_id}}`。
+
+| 供应商 | 请求头 | 取值 |
+| --- | --- | --- |
+| OpenCode Go | `x-opencode-session` | `{{session_id}}` |
+| Command Code | `CommandCode-Session-Id` | `{{session_id}}` |
+
+供应商按上游协议分别配置。例如 OpenAI 协议使用 `{"openai":{"headers":{"x-opencode-session":"{{session_id}}"}}}`。路由直接使用 `{"headers":{"x-opencode-session":"{{session_id}}"}}`。网关原样保存配置，只在发送前解析整个请求头取值。请求体、带前后缀的字符串和客户端传来的文本不做变量替换。
+
+**建议客户端为每个新对话生成一个 UUID**，在该对话每轮请求中发送同一 `X-OctaFuse-Session-Id`。网关每次请求只解析一次变量，切换供应商重试时复用结果。未开 `force_override.headers` 时，客户端有效的同名请求头仍优先。开启后使用变量的解析结果，已识别的会话头仍可作为变量来源。
+
+网关按下列顺序寻找第一个有效 ID。ID 限 1 到 256 个可打印 ASCII 字符，去掉两端空格，忽略空值、`null`、`undefined` 和变量本身。只有配置的自定义头名会发给上游。
+
+1. 依次读取 `X-OctaFuse-Session-Id`、`X-Session-Id`、`session-id`、`session_id`、`X-Claude-Code-Session-Id`、`x-opencode-session`、`CommandCode-Session-Id`、`x-session-affinity`、`x-deepseek-harness-session-id`、`agent-session-id` 和 `x-conversation-id`。头名不区分大小写。
+2. Chat、Responses、Messages 和 Gemini 文本生成请求还会读取原请求体中的 `session_id`、`conversation_id`、`conversation` 字符串或 `conversation.id`、`metadata.session_id`、`metadata.conversation_id`。这些字段仍按原协议转发，建议优先用请求头，避免上游拒绝额外字段。
+3. 没有有效 ID 时，网关从 `messages`、`input` 或 `contents` 取第一条可用的用户文本，结合网关用户 ID 与 API Key 的记录 ID 计算摘要并生成 UUID。同一用户、同一 Key 和相同首条文本在不同实例上得到相同结果，无需保存对话内容。没有可用文本时为本次请求生成随机 UUID。其他入口只读取请求头，缺失时也用随机 UUID。
+
+**自动推算有局限**。同一 Key 下相同开场的对话可能得到相同 ID，裁剪历史、改写首条文本、只传增量或更换 Key 都可能导致 ID 变化。文本请求最终使用了网关生成的 ID 时，响应会带 `X-OctaFuse-Session-Id`。客户端可按对话保存这个值并在后续请求的同名头中回传，避免历史变化影响续聊。需要区分相同开场的对话时，请从第一轮就显式指定不同 ID。会话 ID 不改变计费、身份认证或供应商粘性策略。
 
 ### Provider 级默认参数（可选的下界）
 

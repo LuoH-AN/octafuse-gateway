@@ -53,7 +53,7 @@ import type { OAuthAccessTokensRepository } from '../db/oauth-access-tokens.repo
 import type { OAuthServerRepository } from '../db/oauth-server.repository';
 
 export interface AdminAccessRepository {
-	listApiKeys(): Promise<AdminApiKeyRow[]>;
+	listApiKeys(ownerAdminUserId?: string): Promise<AdminApiKeyRow[]>;
 	getApiKeyById(id: string): Promise<AdminApiKeyRow | null>;
 	getActiveApiKeyBySecret(secretKey: string): Promise<AdminApiKeyRow | null>;
 	insertApiKey(params: InsertAdminApiKeyParams): Promise<void>;
@@ -387,7 +387,12 @@ export interface ProvidersRepository {
 		/** `providers.custom_params` JSON 文本（按协议分组的默认 headers/body），未传 = `null`。 */
 		customParams?: string | null;
 	}): Promise<void>;
-	updateProviderByPatch(id: string, body: Record<string, unknown>): Promise<number>;
+	/** 传入 expected 时在同一条 UPDATE 中核对原值，防止同步覆盖并发编辑。 */
+	updateProviderByPatch(
+		id: string,
+		body: Record<string, unknown>,
+		expected?: { kind: string; custom_params: string | null; endpoints: string | null }
+	): Promise<number>;
 	deleteProviderById(id: string): Promise<number>;
 	getProviderById(id: string): Promise<ProviderRow | null>;
 	getProviderRowById(id: string): Promise<ProviderAdminRow | null>;
